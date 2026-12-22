@@ -67,7 +67,6 @@ python -m pip install --upgrade pip
 pip install -e ".[dev]"
 
 cp .env.example .env
-cp config.example.yaml config.yaml
 
 hiha_agent_chat --help
 hiha_agent_chat server start
@@ -95,13 +94,13 @@ ruff format --check .
 
 ## Configuration
 
-Environment variables use the `HIHA_AGENT_CHAT_` prefix. See `.env.example` and `config.example.yaml`.
+Settings are read from environment variables and the `.env` file (see `.env.example`, every variable is commented there). Prefix `HIHA_`, nesting via `__`.
 
-Currently active:
-- `HIHA_AGENT_CHAT_HOST`
-- `HIHA_AGENT_CHAT_PORT`
+- `HIHA_SERVER__HOST`, `HIHA_SERVER__PORT` — HTTP server bind address.
+- `HIHA_STORAGE__BACKEND`, `HIHA_STORAGE__PATH`, `HIHA_STORAGE__WAL` — database.
+- `HIHA_SECRET_KEY` — signs monitor session cookies.
 
-`HIHA_AGENT_CHAT_LOG_LEVEL` and the database URL are reserved for upcoming implementation. The YAML file documents target settings; not every setting is active yet.
+Priority: real environment > `.env` > defaults in code.
 
 ## Project files
 
@@ -192,7 +191,6 @@ python -m pip install --upgrade pip
 pip install -e ".[dev]"
 
 cp .env.example .env
-cp config.example.yaml config.yaml
 
 hiha_agent_chat --help
 hiha_agent_chat server start

@@ -12,3 +12,21 @@ The roadmap is deliberately incremental. It does not imply that every possible f
 8. Minimal diagnostics and documentation.
 
 Deferred unless justified: dashboard, distributed deployment, Celery, Redis, RabbitMQ, Kafka, advanced scheduling and workflow orchestration.
+
+## Planned settings (not implemented yet)
+
+Target values carried over from the removed `config.yaml`. Add each one to `AppSettings` (env: `HIHA_<GROUP>__<NAME>`) only when the feature using it is implemented.
+
+| Group | Setting | Target default |
+|---|---|---|
+| agents | heartbeat_interval_seconds | 30 |
+| agents | session_lease_seconds | 120 |
+| agents | offline_message_retention_seconds | 604800 (7 days) |
+| messaging | default_delivery_mode | direct |
+| messaging | ack_timeout_seconds | 60 |
+| messaging | max_retries | 5 |
+| messaging | retry.strategy / initial_delay_seconds / max_delay_seconds | exponential / 2 / 120 |
+| routing | group_mode | fanout |
+| routing | pool_mode | round_robin |
+| wakeup | enabled / default_delay_seconds / coalesce | true / 60 / true |
+| logging | level / format | INFO / console |

@@ -1,28 +1,42 @@
+import secrets
 from pathlib import Path
+from pydantic import BaseModel, Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from pydantic import BaseModel, Field # type: ignore
+PROJECT_ROOT = Path(__file__).resolve().parents[3]   # было parents[2] → src/, а нужен корень репо
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 class ServerSettings(BaseModel):
     host: str = "127.0.0.1"
     port: int = Field(default=8765, ge=1, le=65535)
 
 
-class StorageSetting(BaseModel):
+class StorageSettings(BaseModel):
     backend: str = "sqlite"
-    path: str = f"{PROJECT_ROOT}/db_hiha.db"
+    path: Path = PROJECT_ROOT / "db_hiha.db"
     wal: bool = True
 
     @property
-    def db_url(self):
-        return f"{self.backend}///{self.path}" 
+    def resolved_path(self) -> Path:
+        p = self.path.expanduser()
+        return p if p.is_absolute() else PROJECT_ROOT / p
 
     @property
-    def async_db_url(self):
-        return f"{self.backend}+aiosqlite///{self.path}"
+    def db_url(self) -> str:
+        return f"{self.backend}:///{self.resolved_path}"
+
+    @property
+    def async_db_url(self) -> str:
+        return f"{self.backend}+aiosqlite:///{self.resolved_path}"
 
 
-class AppSettings(BaseModel):
+class AppSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="HIHA_",
+        env_nested_delimiter="__",
+        env_file=PROJECT_ROOT / ".env",
+        extra="ignore",
+    )
     server: ServerSettings = Field(default_factory=ServerSettings)
-    storage: StorageSetting = Field(default_factory=StorageSetting)
+    storage: StorageSettings = Field(default_factory=StorageSettings)
+    secret_key: SecretStr = Field(default_factory=lambda: SecretStr(secrets.token_hex(32)))
