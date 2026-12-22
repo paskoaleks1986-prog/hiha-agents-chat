@@ -1,14 +1,10 @@
 import getpass
-import os
-import secrets
 from datetime import datetime, timedelta
 
-from fastapi import Depends, FastAPI, Form, HTTPException, Request, APIRouter
+import query
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
-
-
-import query
 
 router = APIRouter()
 templates = Jinja2Templates(directory="templates")

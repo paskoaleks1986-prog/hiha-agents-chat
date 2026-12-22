@@ -1,7 +1,7 @@
-from sqlalchemy import create_engine, event # type: ignore
-from sqlalchemy.ext.asyncio import create_async_engine # type: ignore
+from sqlalchemy import create_engine, event  # type: ignore
+from sqlalchemy.ext.asyncio import create_async_engine  # type: ignore
 
-from config import get_settings
+from hiha_agent_chat.config import get_settings
 
 settings = get_settings()
 
@@ -15,16 +15,20 @@ sync_engine = create_engine(
 )
 
 async_engine = create_async_engine(
-    settings.storage.db_url,
+    settings.storage.async_db_url,
     echo=False,
 )
 
-if sync_engine.dialect.name == "sqlite":
-    @event.listens_for(sync_engine, "connect")
-    def _fk_on(conn, _):
-        conn.execute("PRAGMA foreign_keys=ON")
 
-if async_engine.dialect.name == "sqlite":
-    @event.listens_for(async_engine, "connect")
-    def _fk_on(conn, _):
-        conn.execute("PRAGMA foreign_keys=ON")
+def _on_connect(dbapi_conn, _):
+    cur = dbapi_conn.cursor()
+    cur.execute("PRAGMA foreign_keys=ON")
+    if settings.storage.wal:
+        cur.execute("PRAGMA journal_mode=WAL")
+        cur.execute("PRAGMA synchronous=NORMAL")
+    cur.execute("PRAGMA busy_timeout=5000")
+    cur.close()
+
+if settings.storage.backend == "sqlite":
+    event.listen(sync_engine, "connect", _on_connect)
+    event.listen(async_engine.sync_engine, "connect", _on_connect)

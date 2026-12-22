@@ -1,9 +1,9 @@
-from .engine import sync_engine, async_engine
+from .engine import async_engine, sync_engine
 from .session import (
-    SyncSessionFactory,
     AsyncSessionFactory,
-    get_sync_session,
+    SyncSessionFactory,
     get_async_session,
+    get_sync_session,
 )
 
 __all__ = [

@@ -2,11 +2,10 @@
 import os
 import sys
 
+import query
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from sqlalchemy.exc import NoResultFound
-
-import query
 
 NAME = os.environ.get("AGENT_NAME") or sys.exit("handoff: не задан AGENT_NAME")
 

@@ -1,13 +1,12 @@
 # main.py, запуск: uvicorn main:app
-import secrets
-
 from starlette.middleware.sessions import SessionMiddleware
 
 from hiha_agent_chat import __version__
+from hiha_agent_chat.config import get_settings
+from hiha_agent_chat.core.monitor import monitor
+
 # это мы добавим
 from .transports.http.routes import api
-from  hiha_agent_chat.core.monitor import monitor
-from hiha_agent_chat.config import get_settings
 
 app = FastAPI(
     title="HiHaAgentChat",

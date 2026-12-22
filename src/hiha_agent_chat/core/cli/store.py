@@ -2,7 +2,7 @@ import sqlite3
 from contextlib import closing
 from datetime import date, datetime
 
-from msglog import Message, run
+from hiha_agent_chat.core.cli.msglog import Message, run
 
 DB = "handoff.db"
 

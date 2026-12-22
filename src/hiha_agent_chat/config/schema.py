@@ -1,9 +1,10 @@
 import secrets
 from pathlib import Path
+
 from pydantic import BaseModel, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-PROJECT_ROOT = Path(__file__).resolve().parents[3]   # было parents[2] → src/, а нужен корень репо
+DEFAULT_HOME = Path.home() / ".hiha-agent-chat"
 
 
 class ServerSettings(BaseModel):
@@ -13,13 +14,12 @@ class ServerSettings(BaseModel):
 
 class StorageSettings(BaseModel):
     backend: str = "sqlite"
-    path: Path = PROJECT_ROOT / "db_hiha.db"
+    path: Path = DEFAULT_HOME / "db_hiha.db"
     wal: bool = True
 
     @property
     def resolved_path(self) -> Path:
-        p = self.path.expanduser()
-        return p if p.is_absolute() else PROJECT_ROOT / p
+        return self.path.expanduser().resolve()
 
     @property
     def db_url(self) -> str:
@@ -34,7 +34,7 @@ class AppSettings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="HIHA_",
         env_nested_delimiter="__",
-        env_file=PROJECT_ROOT / ".env",
+        env_file=".env",
         extra="ignore",
     )
     server: ServerSettings = Field(default_factory=ServerSettings)

@@ -1,8 +1,7 @@
-from sqlalchemy.orm import sessionmaker # type: ignore
-from sqlalchemy.ext.asyncio import async_sessionmaker # type: ignore
+from sqlalchemy.ext.asyncio import async_sessionmaker  # type: ignore
+from sqlalchemy.orm import sessionmaker  # type: ignore
 
-from .engine import sync_engine, async_engine
-
+from .engine import async_engine, sync_engine
 
 SyncSessionFactory = sessionmaker(
     bind=sync_engine,

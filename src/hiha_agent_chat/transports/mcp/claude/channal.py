@@ -1,11 +1,10 @@
 """Адаптер под Claude Code: те же инструменты плюс «звонок» о новом письме."""
 import anyio
+import query
 from mcp.server.runner import serve_loop
 from mcp.server.stdio import stdio_server
 from mcp.shared.message import SessionMessage
 from mcp_types import JSONRPCNotification
-
-import query
 from transports.mcp.server import NAME, mcp, start
 
 ready = anyio.Event()  # клиент подключился и спросил список инструментов

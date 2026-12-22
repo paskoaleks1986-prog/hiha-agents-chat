@@ -1,13 +1,25 @@
 # [!!!sqlight models!!!]
 from datetime import datetime
+
 # import engine
+from sqlalchemy import (  # type: ignore
+    CheckConstraint,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    UniqueConstraint,
+    text,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship  # type: ignore
 
-from sqlalchemy import (CheckConstraint, ForeignKey, ForeignKeyConstraint, Index, # type: ignore
-                        UniqueConstraint, text) 
-from sqlalchemy.orm import Mapped, mapped_column, relationship # type: ignore
-
-from db import sync_engine
 from .base import Base
+from .enums import AttachmentKind, TopicStatus
+
+
+def _in(column: str, enum) -> str:
+    # CHECK-условие строится из enum, чтобы значения не расходились с кодом
+    return f"{column} IN ({', '.join(repr(m.value) for m in enum)})"
+
 
 # AGENT BLOCK
 # Agent - это абстракция в проекте представляющая специалиста, консультанта, роль
@@ -45,14 +57,11 @@ class Topic(Base):
     Таблица обозначает Тему дискуссии
     '''
     __tablename__ = "topics"
-    __table_args__ = (CheckConstraint(
-        "status IN ('open', 'in_progress', 'postponed', 'resolved', 'closed')"
-        ),
-    )
+    __table_args__ = (CheckConstraint(_in("status", TopicStatus), name="status_valid"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     title: Mapped[str] # имя топика не меняется после создания
-    status: Mapped[str] = mapped_column(default="open")
+    status: Mapped[str] = mapped_column(default=TopicStatus.OPEN)
     created_at: Mapped[datetime] = mapped_column(default=datetime.now)
     closed_at: Mapped[datetime | None]
 
@@ -98,12 +107,9 @@ class Recipient(Base):
 
 class Attachment(Base):
     __tablename__ = "attachments"
-    __table_args__ = (CheckConstraint("kind IN ('file', 'web')"),)
+    __table_args__ = (CheckConstraint(_in("kind", AttachmentKind), name="kind_valid"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     message_id: Mapped[int] = mapped_column(ForeignKey("messages.id"))
     kind: Mapped[str]
     target: Mapped[str]
-
-def __create_chat_models():
-    Base.metadata.create_all(bind=sync_engine)
