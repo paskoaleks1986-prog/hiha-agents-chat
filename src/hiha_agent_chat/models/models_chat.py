@@ -2,10 +2,11 @@
 from datetime import datetime
 # import engine
 
-from sqlalchemy import (CheckConstraint, ForeignKey, ForeignKeyConstraint, Index,
-                        UniqueConstraint, text)
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy import (CheckConstraint, ForeignKey, ForeignKeyConstraint, Index, # type: ignore
+                        UniqueConstraint, text) 
+from sqlalchemy.orm import Mapped, mapped_column, relationship # type: ignore
 
+from db import sync_engine
 from .base import Base
 
 # AGENT BLOCK
@@ -104,5 +105,5 @@ class Attachment(Base):
     kind: Mapped[str]
     target: Mapped[str]
 
-
-Base.metadata.create_all(engine)
+def __create_chat_models():
+    Base.metadata.create_all(bind=sync_engine)

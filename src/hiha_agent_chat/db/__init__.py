@@ -1,6 +1,5 @@
-from app.db.base import Base
-from app.db.engine import sync_engine, async_engine
-from app.db.session import (
+from .engine import sync_engine, async_engine
+from .session import (
     SyncSessionFactory,
     AsyncSessionFactory,
     get_sync_session,
@@ -8,7 +7,6 @@ from app.db.session import (
 )
 
 __all__ = [
-    "Base",
     "sync_engine",
     "async_engine",
     "SyncSessionFactory",
