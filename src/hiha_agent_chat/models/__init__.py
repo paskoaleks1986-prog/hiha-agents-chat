@@ -1,4 +1,5 @@
-from .models import (Attachment, Recipient, Message, Topic, AgentSession, Agent)
+from .models_chat import (Attachment, Recipient, Message, Topic, AgentSession, Agent)
+from .models_user import User
 
 __all__ = [
     "Attachment",
@@ -7,4 +8,5 @@ __all__ = [
     "Topic",
     "AgentSession",
     "Agent",
+    "User",
 ]
