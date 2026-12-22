@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "handoff": {
+      "command": "/путь/repo/.venv/bin/python",
+      "args": ["/путь/repo/transports/mcp/claude/channel.py"],
+      "env": {
+        "PYTHONPATH": "/путь/repo",
+        "HANDOFF_DB": "sqlite:////путь/repo/handoff.db",
+        "AGENT_NAME": "${AGENT_NAME:-}"
+      }
+    }
+  }
+}

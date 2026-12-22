@@ -22,7 +22,7 @@ dev = ["pytest>=8.0", "httpx>=0.27", "ruff>=0.3"]
 mcp = ["mcp>=1.0"]
 
 [project.scripts]
-hiha-agent-chat = "hiha-agent-chat.cli:main"
+hiha_agent_chat = "hiha_agent_chat.cli:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}

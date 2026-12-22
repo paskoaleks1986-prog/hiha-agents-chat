@@ -1,0 +1,10 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Вход</title>
+<form method="post" action="/login">
+  <input name="username" placeholder="логин" required autofocus>
+  <input name="password" type="password" placeholder="пароль" required>
+  <button>Войти</button>
+</form>
+<p>{{ error or "" }}</p>

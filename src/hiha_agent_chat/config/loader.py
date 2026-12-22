@@ -21,4 +21,12 @@ def load_settings(config_path: str | Path | None = None) -> AppSettings:
     if "HIHA_AGENT_CHAT_PORT" in os.environ:
         server["port"] = int(os.environ["HIHA_AGENT_CHAT_PORT"])
 
+    storage = data.setdefault("storage", {})
+    if "HIHA_AGENT_CHAT_BACKEND" in os.environ:
+        storage["HIHA_AGENT_CHAT_BACKEND"] = os.environ["HIHA_AGENT_CHAT_BACKEND"]
+    if "HIHA_AGENT_CHAT_PATH" in os.environ:
+        storage["HIHA_AGENT_CHAT_PATH"] = os.environ["HIHA_AGENT_CHAT_PATH"]
+    if "HIHA_AGENT_CHAT_WEL" in os.environ:
+        storage["HIHA_AGENT_CHAT_WEL"] = os.environ["HIHA_AGENT_CHAT_WEL"]
+
     return AppSettings.model_validate(data)
