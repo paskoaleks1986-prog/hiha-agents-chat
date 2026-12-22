@@ -1,31 +1,23 @@
-import os
+# [!!!sqlight models!!!]
 from datetime import datetime
+# import engine
 
 from sqlalchemy import (CheckConstraint, ForeignKey, ForeignKeyConstraint, Index,
-                        UniqueConstraint, create_engine, event, text)
-from sqlalchemy.orm import (DeclarativeBase, Mapped, mapped_column, relationship,
-                            sessionmaker)
+                        UniqueConstraint, text)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-engine = create_engine(os.getenv("HANDOFF_DB", "sqlite:///handoff.db"))
-Db = sessionmaker(engine, expire_on_commit=False)
+from .base import Base
 
-if engine.dialect.name == "sqlite":
-    @event.listens_for(engine, "connect")
-    def _fk_on(conn, _):
-        conn.execute("PRAGMA foreign_keys=ON")
-
-
-class Base(DeclarativeBase):
-    pass
-
-
+# AGENT BLOCK
+# Agent - это абстракция в проекте представляющая специалиста, консультанта, роль
+# AgentSession - это сессия конкретного Агента, которая выполняется
 class Agent(Base):
     __tablename__ = "agents"
 
     id: Mapped[str] = mapped_column(primary_key=True)
-    role: Mapped[str]
-    soul: Mapped[str]
-    cwd: Mapped[str]
+    role: Mapped[str] # роль в проекте, имя агента
+    soul: Mapped[str | None] # личность-может быть null
+    cwd: Mapped[str] # ???
 
 
 class AgentSession(Base):
@@ -38,20 +30,27 @@ class AgentSession(Base):
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    # роль агента сессии
     agent_id: Mapped[str] = mapped_column(ForeignKey("agents.id"))
-    claude_session_id: Mapped[str | None]
+    session_id: Mapped[str | None] # сессия агента
     started_at: Mapped[datetime]
     last_activity_at: Mapped[datetime]
     ended_at: Mapped[datetime | None]
 
 
+# CHAT BLOCK
 class Topic(Base):
+    '''
+    Таблица обозначает Тему дискуссии
+    '''
     __tablename__ = "topics"
     __table_args__ = (CheckConstraint(
-        "status IN ('open', 'in_progress', 'postponed', 'resolved', 'closed')"),)
+        "status IN ('open', 'in_progress', 'postponed', 'resolved', 'closed')"
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    title: Mapped[str]
+    title: Mapped[str] # имя топика не меняется после создания
     status: Mapped[str] = mapped_column(default="open")
     created_at: Mapped[datetime] = mapped_column(default=datetime.now)
     closed_at: Mapped[datetime | None]
