@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=69", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,27 +8,35 @@ version = "0.1.0"
 description = "A lightweight local message broker for independent AI-agent sessions"
 readme = "README.md"
 requires-python = ">=3.11"
-license = { file = "LICENSE" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "hiha-agent-chat contributors" }]
 dependencies = [
   "fastapi>=0.110",
-  "uvicorn[standard]>=0.27",
-  "pydantic>=2.6",
-  "PyYAML>=6.0",
+  "uvicorn>=0.27",
+  "pydantic-settings>=2.2",
+  "sqlalchemy>=2.0",
+  "aiosqlite>=0.20",
+  "jinja2>=3.1",
+  "python-multipart>=0.0.9",
+  "itsdangerous>=2.1",
+  "mcp>=1.0",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0", "httpx>=0.27", "ruff>=0.3"]
-mcp = ["mcp>=1.0"]
+dev = ["pytest>=8.0", "pytest-asyncio>=0.23", "httpx>=0.27", "ruff>=0.3"]
 
 [project.scripts]
-hiha_agent_chat = "hiha_agent_chat.cli:main"
+hiha_agent_chat = "hiha_agent_chat.core.cli:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+hiha_agent_chat = ["templates/*.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
