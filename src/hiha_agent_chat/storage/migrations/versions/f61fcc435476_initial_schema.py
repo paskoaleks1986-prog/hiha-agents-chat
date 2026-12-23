@@ -1,8 +1,8 @@
-"""initial schema
+"""initial_schema
 
-Revision ID: c31470a2ed6f
+Revision ID: f61fcc435476
 Revises: 
-Create Date: 2026-12-23 00:13:13.073285
+Create Date: 2026-12-23 09:02:54.286155
 
 """
 from typing import Sequence, Union
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = 'c31470a2ed6f'
+revision: str = 'f61fcc435476'
 down_revision: Union[str, Sequence[str], None] = None
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
@@ -46,15 +46,19 @@ def upgrade() -> None:
     sa.Column('id', sa.Integer(), nullable=False),
     sa.Column('agent_id', sa.String(), nullable=False),
     sa.Column('session_id', sa.String(), nullable=True),
+    sa.Column('pid', sa.Integer(), nullable=True),
+    sa.Column('status', sa.String(), nullable=False),
     sa.Column('started_at', sa.DateTime(), nullable=False),
     sa.Column('last_activity_at', sa.DateTime(), nullable=False),
+    sa.Column('lease_expires_at', sa.DateTime(), nullable=False),
     sa.Column('ended_at', sa.DateTime(), nullable=True),
+    sa.CheckConstraint("status IN ('online', 'offline')", name=op.f('ck_agent_sessions_status_valid')),
     sa.ForeignKeyConstraint(['agent_id'], ['agents.id'], name=op.f('fk_agent_sessions_agent_id_agents')),
     sa.PrimaryKeyConstraint('id', name=op.f('pk_agent_sessions')),
     sa.UniqueConstraint('id', 'agent_id', name=op.f('uq_agent_sessions_id_agent_id'))
     )
     with op.batch_alter_table('agent_sessions', schema=None) as batch_op:
-        batch_op.create_index('one_active_session', ['agent_id'], unique=True, sqlite_where=sa.text('ended_at IS NULL'), postgresql_where=sa.text('ended_at IS NULL'))
+        batch_op.create_index('session_lease', ['status', 'lease_expires_at'], unique=False)
 
     op.create_table('messages',
     sa.Column('id', sa.Integer(), nullable=False),
@@ -100,7 +104,7 @@ def downgrade() -> None:
     op.drop_table('attachments')
     op.drop_table('messages')
     with op.batch_alter_table('agent_sessions', schema=None) as batch_op:
-        batch_op.drop_index('one_active_session', sqlite_where=sa.text('ended_at IS NULL'), postgresql_where=sa.text('ended_at IS NULL'))
+        batch_op.drop_index('session_lease')
 
     op.drop_table('agent_sessions')
     op.drop_table('users')

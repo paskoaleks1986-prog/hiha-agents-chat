@@ -8,12 +8,11 @@ from sqlalchemy import (  # type: ignore
     ForeignKeyConstraint,
     Index,
     UniqueConstraint,
-    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship  # type: ignore
 
 from .base import Base
-from .enums import AttachmentKind, TopicStatus
+from .enums import AttachmentKind, SessionStatus, TopicStatus
 
 
 def _in(column: str, enum) -> str:
@@ -34,20 +33,23 @@ class Agent(Base):
 
 
 class AgentSession(Base):
+    """Запущенный экземпляр агента. У одного агента может быть несколько сессий одновременно."""
     __tablename__ = "agent_sessions"
     __table_args__ = (
         UniqueConstraint("id", "agent_id"),
-        Index("one_active_session", "agent_id", unique=True,
-              sqlite_where=text("ended_at IS NULL"),
-              postgresql_where=text("ended_at IS NULL")),
+        CheckConstraint(_in("status", SessionStatus), name="status_valid"),
+        Index("session_lease", "status", "lease_expires_at"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     # роль агента сессии
     agent_id: Mapped[str] = mapped_column(ForeignKey("agents.id"))
-    session_id: Mapped[str | None] # сессия агента
+    session_id: Mapped[str | None] # id сессии Claude Code
+    pid: Mapped[int | None] # только справочно: online определяется статусом и lease
+    status: Mapped[str] = mapped_column(default=SessionStatus.ONLINE)
     started_at: Mapped[datetime]
     last_activity_at: Mapped[datetime]
+    lease_expires_at: Mapped[datetime] # после этого момента сессия считается offline
     ended_at: Mapped[datetime | None]
 
 

@@ -1,7 +1,7 @@
 import secrets
 from pathlib import Path
 
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_HOME = Path.home() / ".hiha-agent-chat"
@@ -30,6 +30,17 @@ class StorageSettings(BaseModel):
         return f"{self.backend}+aiosqlite:///{self.resolved_path}"
 
 
+class RegistrySettings(BaseModel):
+    heartbeat_interval_seconds: int = Field(default=30, gt=0)
+    session_lease_seconds: int = Field(default=120, gt=0)
+
+    @model_validator(mode="after")
+    def _lease_longer_than_heartbeat(self):
+        if self.session_lease_seconds <= self.heartbeat_interval_seconds:
+            raise ValueError("session_lease_seconds must be greater than heartbeat_interval_seconds")
+        return self
+
+
 class AppSettings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="HIHA_",
@@ -39,4 +50,5 @@ class AppSettings(BaseSettings):
     )
     server: ServerSettings = Field(default_factory=ServerSettings)
     storage: StorageSettings = Field(default_factory=StorageSettings)
+    registry: RegistrySettings = Field(default_factory=RegistrySettings)
     secret_key: SecretStr = Field(default_factory=lambda: SecretStr(secrets.token_hex(32)))

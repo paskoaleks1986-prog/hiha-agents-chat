@@ -18,3 +18,9 @@ class AttachmentKind(StrEnum):
     """Тип вложения (attachments.kind)."""
     FILE = "file"
     WEB = "web"
+
+
+class SessionStatus(StrEnum):
+    """Статус сессии агента (agent_sessions.status)."""
+    ONLINE = "online"
+    OFFLINE = "offline"

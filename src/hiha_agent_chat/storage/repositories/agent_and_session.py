@@ -5,9 +5,10 @@ from sqlalchemy.orm import Session
 
 from hiha_agent_chat.db import SyncSessionFactory
 from hiha_agent_chat.models import Agent, AgentSession
+from hiha_agent_chat.models.enums import SessionStatus
 from hiha_agent_chat.schemas.cli import AgentOut
 
-TTL = timedelta(minutes=30)
+TTL = timedelta(minutes=30)  # старая схема touch; lease реестра — в core/registry.py
 
 
 def add_agent(agent_id: str, role: str, soul: str | None, cwd: str) -> None:
@@ -28,14 +29,17 @@ def touch_in(db: Session, agent_id: str) -> AgentSession:
     if last and last.ended_at is None:
         if now < last.last_activity_at + TTL:
             last.last_activity_at = now
+            last.lease_expires_at = now + TTL
             return last
         last.ended_at = last.last_activity_at + TTL
+        last.status = SessionStatus.OFFLINE
         db.flush()  # сначала закрыть старую: открытая может быть только одна
     new = AgentSession(
         agent_id=agent_id,
         session_id=last.session_id if last else None,
         started_at=now,
         last_activity_at=now,
+        lease_expires_at=now + TTL,
     )
     db.add(new)
     db.flush()  # чтобы появился new.id
