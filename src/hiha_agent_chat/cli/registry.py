@@ -21,7 +21,7 @@ def register(sub) -> None:
     start = cmds.add_parser("start", help="Register a new session of an agent")
     start.add_argument("agent_id")
     start.add_argument("--pid", type=int)
-    start.add_argument("--claude-session", help="Claude Code session id")
+    start.add_argument("--runtime-session", help="Session id in the external runtime (e.g. Claude Code)")
     lst = cmds.add_parser("list", help="List sessions (history included)")
     lst.add_argument("--agent", help="Only this agent")
     lst.add_argument("--online", action="store_true", help="Only online sessions")
@@ -60,7 +60,7 @@ def dispatch(args) -> bool:
                 print(registry.get_agent(args.id).model_dump_json(indent=2))
             case "session", "start":
                 s = registry.register_session(
-                    SessionIn(agent_id=args.agent_id, pid=args.pid, session_id=args.claude_session))
+                    SessionIn(agent_id=args.agent_id, pid=args.pid, runtime_session_id=args.runtime_session))
                 print(_session_line(s))
             case "session", "list":
                 found = (registry.list_online_sessions(args.agent) if args.online

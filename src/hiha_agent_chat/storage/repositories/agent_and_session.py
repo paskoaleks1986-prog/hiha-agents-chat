@@ -36,7 +36,7 @@ def touch_in(db: Session, agent_id: str) -> AgentSession:
         db.flush()  # сначала закрыть старую: открытая может быть только одна
     new = AgentSession(
         agent_id=agent_id,
-        session_id=last.session_id if last else None,
+        runtime_session_id=last.runtime_session_id if last else None,
         started_at=now,
         last_activity_at=now,
         lease_expires_at=now + TTL,
@@ -52,20 +52,20 @@ def touch(agent_id: str) -> AgentSession:
         return touch_in(db, agent_id)
 
 
-def set_claude_session(session_id: int, claude_session_id: str) -> None:
+def set_runtime_session(session_id: int, runtime_session_id: str) -> None:
     with SyncSessionFactory.begin() as db:
-        db.get_one(AgentSession, session_id).session_id = claude_session_id
+        db.get_one(AgentSession, session_id).runtime_session_id = runtime_session_id
 
 
-def register(agent_id: str, cwd: str, claude_session_id: str | None = None) -> None:
+def register(agent_id: str, cwd: str, runtime_session_id: str | None = None) -> None:
     """Старт агента (для MCP): заводит его, если нет, и открывает или продлевает сессию."""
     with SyncSessionFactory.begin() as db:
         if db.get(Agent, agent_id) is None:  # role и soul существующего не трогаем
             db.add(Agent(id=agent_id, role="", soul="", cwd=cwd))
             db.flush()
         session = touch_in(db, agent_id)
-        if claude_session_id:
-            session.session_id = claude_session_id
+        if runtime_session_id:
+            session.runtime_session_id = runtime_session_id
 
 
 def agents() -> list[AgentOut]:

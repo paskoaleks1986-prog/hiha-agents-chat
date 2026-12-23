@@ -44,7 +44,7 @@ class AgentSession(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     # роль агента сессии
     agent_id: Mapped[str] = mapped_column(ForeignKey("agents.id"))
-    session_id: Mapped[str | None] # id сессии Claude Code
+    runtime_session_id: Mapped[str | None] # id сессии во внешнем runtime (Claude Code и т.п.)
     pid: Mapped[int | None] # только справочно: online определяется статусом и lease
     status: Mapped[str] = mapped_column(default=SessionStatus.ONLINE)
     started_at: Mapped[datetime]

@@ -15,7 +15,7 @@ class AgentIn(BaseModel):
 
 class SessionIn(BaseModel):
     agent_id: str
-    session_id: str | None = None  # id сессии Claude Code
+    runtime_session_id: str | None = None  # id сессии во внешнем runtime (Claude Code и т.п.)
     pid: int | None = None
 
 
@@ -33,7 +33,7 @@ class AgentRead(_Out):
 class SessionRead(_Out):
     id: int
     agent_id: str
-    session_id: str | None
+    runtime_session_id: str | None
     pid: int | None
     status: str
     started_at: datetime
