@@ -1,12 +1,10 @@
-# main.py, запуск: uvicorn main:app
+# запуск: hiha_agent_chat server start
+from fastapi import FastAPI
 from starlette.middleware.sessions import SessionMiddleware
 
 from hiha_agent_chat import __version__
 from hiha_agent_chat.config import get_settings
 from hiha_agent_chat.core.monitor import monitor
-
-# это мы добавим
-from .transports.http.routes import api
 
 app = FastAPI(
     title="HiHaAgentChat",
@@ -17,8 +15,8 @@ app = FastAPI(
 app.add_middleware(SessionMiddleware,
                    secret_key=get_settings().secret_key.get_secret_value()
 )
-app.include_router(api.router)
 app.include_router(monitor.router)
+# TODO: HTTP API (transports/http/routes) подключить здесь же
 
 
 @app.get("/health", tags=["system"])

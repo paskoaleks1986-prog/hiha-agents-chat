@@ -4,15 +4,10 @@ from sqlalchemy import inspect, text
 
 from hiha_agent_chat.config import get_settings
 from hiha_agent_chat.db import async_engine, sync_engine
+from hiha_agent_chat.db.migrate import upgrade
 from hiha_agent_chat.models import Base
 
 EXPECTED_TABLES = set(Base.metadata.tables)   # берём из моделей, список не дублируем
-
-def init_db() -> None:
-    settings = get_settings()
-    if settings.storage.backend == "sqlite":
-        settings.storage.resolved_path.parent.mkdir(parents=True, exist_ok=True)
-    Base.metadata.create_all(bind=sync_engine)
 
 def drop_db() -> bool:
     """Удалить файл SQLite вместе с WAL-файлами. True — удалили, False — файла не было."""
@@ -46,3 +41,10 @@ def check_db() -> dict:
         info["missing_tables"] = sorted(EXPECTED_TABLES - existing)
         info["foreign_keys"] = bool(conn.execute(text("PRAGMA foreign_keys")).scalar())
     return info
+
+
+def init_db() -> None:
+    settings = get_settings()
+    if settings.storage.backend == "sqlite":
+        settings.storage.resolved_path.parent.mkdir(parents=True, exist_ok=True)
+    upgrade()

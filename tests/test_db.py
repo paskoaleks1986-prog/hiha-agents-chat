@@ -43,3 +43,10 @@ def test_drop_db_removes_files_and_is_idempotent() -> None:
     assert not path.with_name(path.name + "-wal").exists()
     assert not path.with_name(path.name + "-shm").exists()
     assert drop_db() is False
+
+
+def test_migrations_match_models() -> None:
+    from hiha_agent_chat.db import migrate
+
+    init_db()
+    migrate.check()  # упадёт, если в моделях есть изменения без миграции

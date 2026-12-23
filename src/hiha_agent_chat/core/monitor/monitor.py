@@ -1,13 +1,14 @@
-import getpass
 from datetime import datetime, timedelta
+from pathlib import Path
 
-import query
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 
+from hiha_agent_chat.storage.repositories import agent_and_session, chat, user
+
 router = APIRouter()
-templates = Jinja2Templates(directory="templates")
+templates = Jinja2Templates(directory=Path(__file__).resolve().parents[2] / "templates")
 
 
 def require_user(request: Request) -> None:
@@ -25,7 +26,7 @@ def login_page(request: Request):
 
 @router.post("/login")
 def login(request: Request, username: str = Form(), password: str = Form()):
-    if not query.check_password(username, password):
+    if not user.check_password(username, password):
         return templates.TemplateResponse(
             request, "login.html", {"error": "Неверный логин или пароль"},
             status_code=401)
@@ -43,22 +44,19 @@ def logout(request: Request):
 def index(request: Request):
     return templates.TemplateResponse(
         request, "monitor.html",
-        {"topics": query.topics(), "agents": query.agents()})
+        {"topics": chat.topics(), "agents": agent_and_session.agents()})
 
 
 @router.get("/log", dependencies=[Depends(require_user)])
 def log(request: Request, topic: str = "", agent: str = "", days: str = ""):
-    messages = query.fetch(
+    messages = chat.fetch(
         limit=200,
         topic_id=int(topic) if topic else None,
         agent_id=agent or None,
         since=datetime.now() - timedelta(days=int(days)) if days else None,
     )
     return templates.TemplateResponse(request, "log.html", {
-        "rows": query.as_tree(messages, newest_first=True),
-        "titles": {t.id: t.title for t in query.topics()},
+        "rows": chat.as_tree(messages, newest_first=True),
+        "titles": {t.id: t.title for t in chat.topics()},
     })
 
-
-if __name__ == "__main__":  # python monitor.py: завести пользователя
-    query.add_user(input("Логин: "), getpass.getpass("Пароль: "))

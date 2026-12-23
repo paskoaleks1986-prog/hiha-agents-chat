@@ -21,6 +21,7 @@ dependencies = [
   "python-multipart>=0.0.9",
   "itsdangerous>=2.1",
   "mcp>=1.0",
+  "alembic>=1.13",
 ]
 
 [project.optional-dependencies]
@@ -36,7 +37,7 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-hiha_agent_chat = ["templates/*.html"]
+hiha_agent_chat = ["templates/*.html", "storage/migrations/script.py.mako", "storage/migrations/versions/*.py"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

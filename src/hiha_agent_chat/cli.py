@@ -1,9 +1,10 @@
 import argparse
 
-import uvicorn  # type: ignore
+import uvicorn # type: ignore
 
 from hiha_agent_chat import __version__
 from hiha_agent_chat.config import get_settings
+from hiha_agent_chat.core.cli import dispatch, register
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -25,12 +26,21 @@ def build_parser() -> argparse.ArgumentParser:
     db_commands.add_parser("check", help="Show database state")
     drop = db_commands.add_parser("drop", help="Delete the database file")
     drop.add_argument("-y", "--yes", action="store_true", help="Do not ask for confirmation")
+    db_commands.add_parser("upgrade", help="Apply migrations up to head")
+    down = db_commands.add_parser("downgrade", help="Roll back migrations")
+    down.add_argument("revision", nargs="?", default="-1", help="Target revision (default: -1)")
+    rev = db_commands.add_parser("revision", help="Autogenerate a migration from model changes")
+    rev.add_argument("-m", "--message", required=True, help="Migration message")
+    db_commands.add_parser("stamp", help="Mark an existing DB as up to date without running migrations")
+    register(commands)
     return parser
 
 
 def main() -> None:
     parser = build_parser()
-    args = parser.parse_args()
+    args, rest = parser.parse_known_args()
+    if rest and args.command != "log":
+        parser.error(f"unrecognized arguments: {' '.join(rest)}")
 
     if args.command == "server" and args.server_command == "start":
         settings = get_settings()
@@ -38,10 +48,13 @@ def main() -> None:
         port = args.port or settings.server.port
         uvicorn.run("hiha_agent_chat.main:app", host=host, port=port, reload=False)
         return
+    if dispatch(args, rest):
+        return
     if args.command == "db":
         if args.db_command is None:
             parser.parse_args(["db", "--help"])   # печатает справку по db и выходит
 
+        from hiha_agent_chat.db import migrate
         from hiha_agent_chat.db.init import check_db, drop_db, init_db
 
         if args.db_command == "create":
@@ -60,6 +73,14 @@ def main() -> None:
                 print("Отменено")
                 return
             print("удалена" if drop_db() else "файла нет")
+        elif args.db_command == "upgrade":
+            migrate.upgrade()
+        elif args.db_command == "downgrade":
+            migrate.downgrade(args.revision)
+        elif args.db_command == "revision":
+            migrate.make_revision(args.message)
+        elif args.db_command == "stamp":
+            migrate.stamp()
         return
     parser.print_help()
 
