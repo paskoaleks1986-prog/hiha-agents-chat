@@ -2,9 +2,8 @@
 from fastapi import FastAPI
 from starlette.middleware.sessions import SessionMiddleware
 
-from hiha_agent_chat import __version__
+from hiha_agent_chat import __version__, monitor
 from hiha_agent_chat.config import get_settings
-from hiha_agent_chat.core.monitor import monitor
 
 app = FastAPI(
     title="HiHaAgentChat",

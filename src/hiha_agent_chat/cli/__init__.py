@@ -1,10 +1,11 @@
 import argparse
 
-import uvicorn # type: ignore
+import uvicorn  # type: ignore
 
 from hiha_agent_chat import __version__
+from hiha_agent_chat.cli import commands as basic
+from hiha_agent_chat.cli import registry as registry_cmds
 from hiha_agent_chat.config import get_settings
-from hiha_agent_chat.core.cli import dispatch, register
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -13,14 +14,14 @@ def build_parser() -> argparse.ArgumentParser:
         description="HiHaAgentChat local agent message broker",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
-    commands = parser.add_subparsers(dest="command")
+    sub = parser.add_subparsers(dest="command")
 
-    server = commands.add_parser("server", help="Manage the HiHaAgentChat server")
+    server = sub.add_parser("server", help="Manage the HiHaAgentChat server")
     server_commands = server.add_subparsers(dest="server_command")
     start = server_commands.add_parser("start", help="Start the local server")
     start.add_argument("--host", default=None, help="Override bind host")
     start.add_argument("--port", type=int, default=None, help="Override bind port")
-    db = commands.add_parser("db", help="Manage the database")
+    db = sub.add_parser("db", help="Manage the database")
     db_commands = db.add_subparsers(dest="db_command")
     db_commands.add_parser("create", help="Create the database and tables")
     db_commands.add_parser("check", help="Show database state")
@@ -32,7 +33,8 @@ def build_parser() -> argparse.ArgumentParser:
     rev = db_commands.add_parser("revision", help="Autogenerate a migration from model changes")
     rev.add_argument("-m", "--message", required=True, help="Migration message")
     db_commands.add_parser("stamp", help="Mark an existing DB as up to date without running migrations")
-    register(commands)
+    basic.register(sub)
+    registry_cmds.register(sub)
     return parser
 
 
@@ -48,7 +50,7 @@ def main() -> None:
         port = args.port or settings.server.port
         uvicorn.run("hiha_agent_chat.main:app", host=host, port=port, reload=False)
         return
-    if dispatch(args, rest):
+    if basic.dispatch(args, rest) or registry_cmds.dispatch(args):
         return
     if args.command == "db":
         if args.db_command is None:

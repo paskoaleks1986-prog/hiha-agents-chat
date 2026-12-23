@@ -8,7 +8,7 @@ from fastapi.templating import Jinja2Templates
 from hiha_agent_chat.storage.repositories import agent_and_session, chat, user
 
 router = APIRouter()
-templates = Jinja2Templates(directory=Path(__file__).resolve().parents[2] / "templates")
+templates = Jinja2Templates(directory=Path(__file__).resolve().parent / "templates")
 
 
 def require_user(request: Request) -> None:

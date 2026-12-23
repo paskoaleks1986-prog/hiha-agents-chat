@@ -1,4 +1,4 @@
-"""Команды log и user. Подключаются в cli.py: register() добавляет парсеры, dispatch() выполняет.
+"""Команды log и user. Подключаются в cli/__init__.py: register() добавляет парсеры, dispatch() выполняет.
 
 Тяжёлые импорты (БД) внутри обработчиков, чтобы `--help` не создавал движки.
 """
@@ -18,7 +18,7 @@ def register(commands) -> None:
 def dispatch(args, rest: list[str]) -> bool:
     """True, если команда была log или user. rest — неразобранные аргументы (для log)."""
     if args.command == "log":
-        from hiha_agent_chat.core.cli import msglog
+        from hiha_agent_chat.cli import msglog
         from hiha_agent_chat.storage.repositories import chat
 
         msglog.run(chat.fetch, rest)
