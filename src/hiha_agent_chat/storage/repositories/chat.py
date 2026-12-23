@@ -5,6 +5,7 @@ from datetime import datetime
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import selectinload
 
+from hiha_agent_chat.clock import utcnow
 from hiha_agent_chat.db import SyncSessionFactory
 from hiha_agent_chat.models import Attachment, Message, Recipient, Topic
 from hiha_agent_chat.models.enums import TOPIC_FINAL_STATUSES, AttachmentKind, TopicStatus
@@ -15,6 +16,7 @@ _LOAD = (selectinload(Message.recipients), selectinload(Message.attachments))
 
 
 # --- темы ---
+
 
 def create_topic(title: str) -> int:
     with SyncSessionFactory.begin() as db:
@@ -28,15 +30,18 @@ def set_status(topic_id: int, status: TopicStatus) -> None:
     with SyncSessionFactory.begin() as db:
         topic = db.get_one(Topic, topic_id)
         topic.status = status
-        topic.closed_at = datetime.now() if status in TOPIC_FINAL_STATUSES else None
+        topic.closed_at = utcnow() if status in TOPIC_FINAL_STATUSES else None
 
 
 def topics() -> list[TopicOut]:
     with SyncSessionFactory() as db:
-        return [TopicOut.model_validate(t) for t in db.scalars(select(Topic).order_by(Topic.id.desc()))]
+        return [
+            TopicOut.model_validate(t) for t in db.scalars(select(Topic).order_by(Topic.id.desc()))
+        ]
 
 
 # --- письма ---
+
 
 def send(
     sender_id: str,
@@ -77,7 +82,7 @@ def inbox(agent_id: str) -> list[MessageOut]:
         ids = db.scalars(
             update(Recipient)
             .where(*unread)
-            .values(read_at=datetime.now(), session_id=session_id)
+            .values(read_at=utcnow(), session_id=session_id)
             .returning(Recipient.message_id)
             .execution_options(synchronize_session=False)
         ).all()
@@ -102,6 +107,7 @@ def newest_unread(agent_id: str) -> tuple[int, str] | None:
 
 # --- просмотр ---
 
+
 def fetch(
     *,
     limit: int | None = None,
@@ -122,10 +128,12 @@ def fetch(
     if topic_id is not None:
         q = q.where(Message.topic_id == topic_id)
     if agent_id is not None:  # и отправленные, и полученные
-        q = q.where(or_(
-            Message.sender_id == agent_id,
-            Message.recipients.any(Recipient.agent_id == agent_id),
-        ))
+        q = q.where(
+            or_(
+                Message.sender_id == agent_id,
+                Message.recipients.any(Recipient.agent_id == agent_id),
+            )
+        )
     with SyncSessionFactory() as db:
         rows = db.scalars(q.order_by(Message.id.desc()).limit(limit)).all()
         return [MessageOut.model_validate(m) for m in reversed(rows)]

@@ -32,7 +32,9 @@ def build_parser() -> argparse.ArgumentParser:
     down.add_argument("revision", nargs="?", default="-1", help="Target revision (default: -1)")
     rev = db_commands.add_parser("revision", help="Autogenerate a migration from model changes")
     rev.add_argument("-m", "--message", required=True, help="Migration message")
-    db_commands.add_parser("stamp", help="Mark an existing DB as up to date without running migrations")
+    db_commands.add_parser(
+        "stamp", help="Mark an existing DB as up to date without running migrations"
+    )
     basic.register(sub)
     registry_cmds.register(sub)
     return parser
@@ -54,7 +56,7 @@ def main() -> None:
         return
     if args.command == "db":
         if args.db_command is None:
-            parser.parse_args(["db", "--help"])   # печатает справку по db и выходит
+            parser.parse_args(["db", "--help"])  # печатает справку по db и выходит
 
         from hiha_agent_chat.db import migrate
         from hiha_agent_chat.db.init import check_db, drop_db, init_db

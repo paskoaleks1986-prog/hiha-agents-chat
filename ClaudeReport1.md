@@ -1,6 +1,6 @@
 # ClaudeReport1 — что сделано в сессии и чем это отличается от документации
 
-Ветка `feat/s1`. Состояние кода: последний коммит `76d4bcf` плюс правка из раздела 2 (переименование `runtime_session_id`, пока не закоммичена). Сверка велась с `README.md`, `AI_CONTEXT.md`, `docs/architecture.md`, `docs/protocol.md`, `docs/roadmap.md`.
+Ветка `feat/s1`. Основа — коммит `73580c0` (в нём уже есть переименование `runtime_session_id`). Правки по ревью ПМ (раздел 6) и форматирование `ruff format` сделаны сверху и пока не закоммичены (в рабочем дереве 41 изменённый файл). Сверка велась с `README.md`, `AI_CONTEXT.md`, `docs/architecture.md`, `docs/protocol.md`, `docs/roadmap.md`.
 
 ## 1. Что сделано
 
@@ -31,7 +31,7 @@
 - SQL чата и чтения вынесен в репозитории `chat.py`, `user.py`, `agent_and_session.py`, контракты чтения — `schemas/cli.py`.
 
 ### Тесты
-12 тестов, все проходят: БД и PRAGMA, `drop_db`, миграции совпадают с моделями, конфиг, сообщения и дерево ответов, вход в монитор, реестр, CLI, HTTP API. `ruff check` чист, кроме порядка импортов в `storage/migrations/env.py`.
+15 тестов, все проходят: БД и PRAGMA, `drop_db`, миграции совпадают с моделями, конфиг, сообщения и дерево ответов, вход в монитор, реестр (в том числе эффективный статус), CLI, HTTP API, `/health` и старт на пустой БД. `ruff check .` и `ruff format --check .` чисты.
 
 ## 2. Решения по расхождениям с докой (по приоритету)
 
@@ -59,9 +59,13 @@
 - `pid` — метаданные процесса, не участвует в определении online.
 - Online = статус `online` и `lease_expires_at` в будущем.
 
-### 2.2. Время — оставляем локальное
+### 2.2. Время — **UTC (решение ПМ, заменяет прежнее «оставляем локальное»)**
 
-Ваше решение: текущий вариант корректен. `datetime.now()` (локальное время без часового пояса) остаётся в моделях и реестре. Значит, строку «timestamps в UTC» в `AI_CONTEXT.md` нужно заменить на «локальное время машины, сервис работает на одной машине». Ограничение, которое стоит записать в доки: при смене часового пояса или перехода на летнее время сравнение `lease_expires_at` с «сейчас» может сработать неверно.
+Прежнее предложение оставить `datetime.now()` отменено: оно противоречит `AI_CONTEXT.md` и заданию Sprint 1, а локальное время опасно для lease при смене часового пояса и переходе на летнее время. Реализовано одно правило для всех полей:
+- В БД хранится **naive UTC** (SQLite не хранит пояс). Единственный источник — `clock.utcnow()`.
+- В ответах API время с явным UTC (`...Z`).
+- CLI (`log`) и монитор показывают **локальное** время (`clock.to_local`).
+- Модули `models`, `core/registry`, репозитории, монитор и `log` переведены на `utcnow()`. Схема БД не менялась, миграции не нужны.
 
 ### 2.3. Доставка (`Delivery`, ACK, retry) — решения нет
 
@@ -75,9 +79,9 @@
 
 Принято: для реестра слои соблюдены (HTTP и CLI → `core/registry.py` → репозиторий). `log`, `monitor` и чат пока ходят в репозитории напрямую, это допустимо до появления сервиса сообщений.
 
-### 2.6. Доки устарели
+### 2.6. Доки — обновлены
 
-README и `architecture.md` называют проект «начальным каркасом», `roadmap.md` откладывает дашборд, а он уже есть. Актуальный каркас описан в разделе 3, пути к БД в разделе 4. Сами файлы доков я пока не менял.
+`README.md` (EN и RU статус, автосоздание БД, настройки lease), `docs/architecture.md` (переписан под текущее состояние), `docs/protocol.md` (`session_id` / `runtime_session_id`, жизненный цикл сессии, коды ошибок), `docs/roadmap.md` (этапы 1–3 отмечены, настройки lease убраны из «planned»), `AI_CONTEXT.md` (уточнено правило UTC).
 
 ## 3. Текущий каркас
 
@@ -92,13 +96,14 @@ hiha-agents-chat/
 │                           # test_config, test_db, test_registry, test_health (закомментирован)
 └── src/hiha_agent_chat/
     ├── __main__.py         # python -m hiha_agent_chat
-    ├── main.py             # FastAPI app: монитор, /api/v1, /health
+    ├── main.py             # FastAPI app: lifespan (init_db), монитор, /api/v1, /health
     ├── monitor.py          # веб-монитор (логин, лента, фильтры), шаблоны в templates/
     ├── cli/                # __init__ (парсер, main, server, db), commands (log, user),
     │                       # msglog (вывод ленты), registry (agent, session)
     ├── config/             # schema (AppSettings), runtime (get_settings)
     ├── core/
     │   └── registry.py     # бизнес-логика реестра
+    ├── clock.py            # utcnow() / as_utc() / to_local()
     ├── db/                 # engine (sync+async, PRAGMA), session, init (init/drop/check), migrate (Alembic)
     ├── models/             # base, enums, models_chat (Agent, AgentSession, Topic, Message, ...), models_user
     ├── schemas/            # cli (чтение чата), registry (AgentIn/Read, SessionIn/Read)
@@ -120,7 +125,7 @@ hiha-agents-chat/
 - **Файл по умолчанию:** `~/.hiha-agent-chat/db_hiha.db` (`DEFAULT_HOME` в `config/schema.py`). Рядом при работе появляются `db_hiha.db-wal` и `db_hiha.db-shm`.
 - **Переопределение:** `HIHA_STORAGE__PATH`. `~` раскрывается. **Относительный путь считается от текущей папки процесса**, не от корня репозитория.
 - **Где читается `.env`:** тоже из текущей папки, поэтому запуск из другой папки может подхватить другой `.env` и другую БД.
-- **Создание:** `db create` (и `init_db`) создаёт папку и применяет миграции. `db check` файл не создаёт. `db drop` удаляет файл вместе с `-wal` и `-shm`.
+- **Создание:** `db create` и **старт сервера** (lifespan в `main.py`) создают папку и применяют миграции; на готовой БД ничего не меняется. `db check` файл не создаёт. `db drop` удаляет файл вместе с `-wal` и `-shm`.
 - **Один источник пути:** engine, миграции (`storage/migrations/env.py`) и `check_db` берут путь из одного `get_settings().storage.resolved_path`.
 - **Тесты:** `tests/conftest.py` задаёт `HIHA_STORAGE__PATH` во временную папку **до** импорта пакета, поэтому настоящая БД не затрагивается.
 
@@ -131,8 +136,26 @@ hiha-agents-chat/
 ## 5. Известные хвосты
 
 - MCP-транспорт не запускается: `server_mcp.py` и `channal.py` импортируют удалённый `query`. Репозитории для него готовы (`register`, `inbox`, `newest_unread`).
-- `tests/test_health.py` закомментирован, хотя `main.py` теперь импортируется без ошибок.
-- Одно замечание `ruff` (`I001`) в `storage/migrations/env.py`.
+- GitHub Actions нет, поэтому результаты проверок подтверждаются только локально (раздел 6).
 - Пустая папка `transports/http/routes`.
-- Нужно обновить `README.md` (дублирование EN/RU, «начальный каркас»), `docs/architecture.md`, `docs/protocol.md` (раздел 2.1), `docs/roadmap.md` (раздел 2.4), `AI_CONTEXT.md` (раздел 2.2).
-- Демо-БД лежит по пути по умолчанию, логин `demo` / `demo`, пароль слабый, только для просмотра монитора.
+- Демо-БД по пути по умолчанию, логин `demo` / `demo`, пароль слабый.
+- Авторизации на HTTP API нет (по умолчанию слушает только `127.0.0.1`).
+
+## 6. Ревью ПМ: что исправлено
+
+| Пункт | Что сделано |
+|---|---|
+| Отчёт vs HEAD | Отчёт приведён к `73580c0`; эти правки сверху не закоммичены. |
+| 3.1 БД при старте | `main.py`: FastAPI `lifespan` вызывает `init_db()` (не при импорте, один раз на запуск). Проверено на **несуществующей** папке БД: `server start`, затем `POST /api/v1/agents` и `/sessions` отвечают 201. Автотест `test_startup_creates_empty_db`. |
+| 3.2 UTC | См. 2.2. Единый `clock.py`, API отдаёт `Z`, UI показывает локальное время. |
+| 3.3 `status` vs `online` | `SessionRead.status` теперь **эффективный**: сохранённый `online` с истёкшим lease отдаётся как `offline`; `online` — тот же факт булевым флагом, расхождения быть не может. В БД состояние обновляет `expire_sessions` (у такой строки до него `ended_at` пуст). Тест `test_status_is_effective`. Worker не добавлялся. |
+| 3.4 Доки | См. 2.6. |
+| 3.5 Проверки | `tests/test_health.py` раскомментирован и дополнен. Результаты ниже. |
+
+Локальные проверки (после правок):
+
+- `pytest` — **15 passed**.
+- `ruff check .` — **All checks passed** (замечание `I001` в `migrations/env.py` исправлено).
+- `ruff format --check .` — **62 файла отформатированы**: прогнан `ruff format .` (изменено 33 файла, только стиль). Рекомендуется закоммитить отдельным коммитом.
+- `python -m build --wheel` — **собран** `hiha_agent_chat-0.1.0-py3-none-any.whl`, в колесе есть шаблоны и миграции.
+- Чистый запуск: `server start` с `HIHA_STORAGE__PATH` в несуществующей папке, `POST /api/v1/agents` и `/sessions`, `GET /sessions?online=true` — работают, время с `Z`.

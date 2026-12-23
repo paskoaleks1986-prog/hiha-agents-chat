@@ -1,6 +1,8 @@
 """Реестр агентов и сессий: бизнес-логика без SQL и без HTTP."""
+
 from datetime import datetime, timedelta
 
+from hiha_agent_chat.clock import utcnow
 from hiha_agent_chat.config import get_settings
 from hiha_agent_chat.schemas.registry import AgentIn, AgentRead, SessionIn, SessionRead
 from hiha_agent_chat.storage.repositories import registry as repo
@@ -19,7 +21,7 @@ class SessionExpired(RegistryError):
 
 
 def _now() -> datetime:
-    return datetime.now()
+    return utcnow()
 
 
 def _lease_until(now: datetime) -> datetime:

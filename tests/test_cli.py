@@ -9,6 +9,7 @@ def run(monkeypatch, capsys):
         monkeypatch.setattr("sys.argv", ["hiha_agent_chat", *argv])
         main()
         return capsys.readouterr().out
+
     return _run
 
 

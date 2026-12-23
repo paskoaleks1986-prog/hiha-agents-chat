@@ -1,4 +1,5 @@
 """Универсальный MCP-сервер handoff: только инструменты, для любого MCP-клиента."""
+
 import os
 import sys
 
@@ -51,9 +52,13 @@ def send(
         raise ToolError("Нужен topic для нового разговора или reply_to для ответа")
     try:
         message_id = query.send(
-            NAME, to, text,
+            NAME,
+            to,
+            text,
             topic_id=query.create_topic(topic) if reply_to is None else None,
-            reply_to=reply_to, files=files or (), links=links or (),
+            reply_to=reply_to,
+            files=files or (),
+            links=links or (),
         )
     except NoResultFound:
         raise ToolError(f"Письма #{reply_to} нет") from None
@@ -64,11 +69,14 @@ def send(
 def history(limit: int = 10, agent: str = "") -> str:
     """Последние письма всех агентов или одного, от старых к новым."""
     titles = _titles()
-    return "\n".join(
-        f"#{m.id} [{titles[m.topic_id]}] {m.sender_id} → "
-        f"{', '.join(r.agent_id for r in m.recipients)}: {m.text_msg}"
-        for m in query.fetch(limit=limit, agent_id=agent or None)
-    ) or "Писем нет"
+    return (
+        "\n".join(
+            f"#{m.id} [{titles[m.topic_id]}] {m.sender_id} → "
+            f"{', '.join(r.agent_id for r in m.recipients)}: {m.text_msg}"
+            for m in query.fetch(limit=limit, agent_id=agent or None)
+        )
+        or "Писем нет"
+    )
 
 
 @mcp.tool()

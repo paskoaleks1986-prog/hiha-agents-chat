@@ -1,4 +1,5 @@
 """Адаптер под Claude Code: те же инструменты плюс «звонок» о новом письме."""
+
 import anyio
 import query
 from mcp.server.runner import serve_loop
@@ -23,19 +24,23 @@ async def ring(write) -> None:
         unread = await anyio.to_thread.run_sync(query.newest_unread, NAME)
         if unread and unread[0] > last:
             last, sender = unread
-            await write.send(SessionMessage(JSONRPCNotification(
-                jsonrpc="2.0",
-                method="notifications/claude/channel",
-                params={"content": f"Новое письмо от {sender}",
-                        "meta": {"sender": sender}},
-            )))
+            await write.send(
+                SessionMessage(
+                    JSONRPCNotification(
+                        jsonrpc="2.0",
+                        method="notifications/claude/channel",
+                        params={"content": f"Новое письмо от {sender}", "meta": {"sender": sender}},
+                    )
+                )
+            )
         await anyio.sleep(2)
 
 
 async def main() -> None:
     server = mcp._lowlevel_server  # публичного доступа к нему в SDK нет
     options = server.create_initialization_options(
-        experimental_capabilities={"claude/channel": {}})  # это и делает его channel
+        experimental_capabilities={"claude/channel": {}}
+    )  # это и делает его channel
     mcp.middleware.append(mark_ready)
     async with stdio_server() as (read, write):
         async with anyio.create_task_group() as tg:

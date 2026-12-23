@@ -11,10 +11,11 @@ NAMING_CONVENTION = {
 
 
 class Base(DeclarativeBase):
-    '''
+    """
     Зачем. SQLite не умеет менять ограничения через ALTER.
     Alembic пересобирает таблицу целиком и находит ограничение по имени.
     Безымянные ограничения он найти не может.
     С соглашением все PRIMARY KEY, UNIQUE и FOREIGN KEY получают имена автоматически
-    '''
+    """
+
     metadata = MetaData(naming_convention=NAMING_CONVENTION)

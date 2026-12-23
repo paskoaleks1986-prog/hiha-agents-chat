@@ -11,6 +11,8 @@ from sqlalchemy import (  # type: ignore
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship  # type: ignore
 
+from hiha_agent_chat.clock import utcnow
+
 from .base import Base
 from .enums import AttachmentKind, SessionStatus, TopicStatus
 
@@ -27,13 +29,14 @@ class Agent(Base):
     __tablename__ = "agents"
 
     id: Mapped[str] = mapped_column(primary_key=True)
-    role: Mapped[str] # роль в проекте, имя агента
-    soul: Mapped[str | None] # личность-может быть null
-    cwd: Mapped[str] # ???
+    role: Mapped[str]  # роль в проекте, имя агента
+    soul: Mapped[str | None]  # личность-может быть null
+    cwd: Mapped[str]  # ???
 
 
 class AgentSession(Base):
     """Запущенный экземпляр агента. У одного агента может быть несколько сессий одновременно."""
+
     __tablename__ = "agent_sessions"
     __table_args__ = (
         UniqueConstraint("id", "agent_id"),
@@ -44,27 +47,28 @@ class AgentSession(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     # роль агента сессии
     agent_id: Mapped[str] = mapped_column(ForeignKey("agents.id"))
-    runtime_session_id: Mapped[str | None] # id сессии во внешнем runtime (Claude Code и т.п.)
-    pid: Mapped[int | None] # только справочно: online определяется статусом и lease
+    runtime_session_id: Mapped[str | None]  # id сессии во внешнем runtime (Claude Code и т.п.)
+    pid: Mapped[int | None]  # только справочно: online определяется статусом и lease
     status: Mapped[str] = mapped_column(default=SessionStatus.ONLINE)
     started_at: Mapped[datetime]
     last_activity_at: Mapped[datetime]
-    lease_expires_at: Mapped[datetime] # после этого момента сессия считается offline
+    lease_expires_at: Mapped[datetime]  # после этого момента сессия считается offline
     ended_at: Mapped[datetime | None]
 
 
 # CHAT BLOCK
 class Topic(Base):
-    '''
+    """
     Таблица обозначает Тему дискуссии
-    '''
+    """
+
     __tablename__ = "topics"
     __table_args__ = (CheckConstraint(_in("status", TopicStatus), name="status_valid"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    title: Mapped[str] # имя топика не меняется после создания
+    title: Mapped[str]  # имя топика не меняется после создания
     status: Mapped[str] = mapped_column(default=TopicStatus.OPEN)
-    created_at: Mapped[datetime] = mapped_column(default=datetime.now)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
     closed_at: Mapped[datetime | None]
 
 
@@ -72,10 +76,10 @@ class Message(Base):
     __tablename__ = "messages"
     __table_args__ = (
         UniqueConstraint("id", "topic_id"),
-        ForeignKeyConstraint(["reply_to", "topic_id"],
-                             ["messages.id", "messages.topic_id"]),
-        ForeignKeyConstraint(["sender_session_id", "sender_id"],
-                             ["agent_sessions.id", "agent_sessions.agent_id"]),
+        ForeignKeyConstraint(["reply_to", "topic_id"], ["messages.id", "messages.topic_id"]),
+        ForeignKeyConstraint(
+            ["sender_session_id", "sender_id"], ["agent_sessions.id", "agent_sessions.agent_id"]
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -84,7 +88,7 @@ class Message(Base):
     sender_id: Mapped[str] = mapped_column(ForeignKey("agents.id"))
     sender_session_id: Mapped[int | None]
     text_msg: Mapped[str]
-    created_at: Mapped[datetime] = mapped_column(default=datetime.now)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     recipients: Mapped[list["Recipient"]] = relationship()
     attachments: Mapped[list["Attachment"]] = relationship()
@@ -97,8 +101,9 @@ class Message(Base):
 class Recipient(Base):
     __tablename__ = "recipients"
     __table_args__ = (
-        ForeignKeyConstraint(["session_id", "agent_id"],
-                             ["agent_sessions.id", "agent_sessions.agent_id"]),
+        ForeignKeyConstraint(
+            ["session_id", "agent_id"], ["agent_sessions.id", "agent_sessions.agent_id"]
+        ),
     )
 
     message_id: Mapped[int] = mapped_column(ForeignKey("messages.id"), primary_key=True)

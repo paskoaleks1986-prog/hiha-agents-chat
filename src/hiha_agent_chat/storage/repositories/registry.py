@@ -29,8 +29,9 @@ def list_agents() -> list[AgentRead]:
 
 def add_session(data: SessionIn, now: datetime, lease_until: datetime) -> SessionRead:
     with SyncSessionFactory.begin() as db:
-        row = AgentSession(**data.model_dump(), started_at=now, last_activity_at=now,
-                           lease_expires_at=lease_until)
+        row = AgentSession(
+            **data.model_dump(), started_at=now, last_activity_at=now, lease_expires_at=lease_until
+        )
         db.add(row)
         db.flush()
         return SessionRead.model_validate(row)
@@ -73,11 +74,13 @@ def extend_lease(session_id: int, now: datetime, lease_until: datetime) -> Sessi
 def set_offline(session_id: int, now: datetime) -> bool:
     """Graceful offline. False — сессии нет или она уже offline."""
     with SyncSessionFactory.begin() as db:
-        return bool(db.execute(
-            update(AgentSession)
-            .where(AgentSession.id == session_id, _ONLINE)
-            .values(status=SessionStatus.OFFLINE, ended_at=now)
-        ).rowcount)
+        return bool(
+            db.execute(
+                update(AgentSession)
+                .where(AgentSession.id == session_id, _ONLINE)
+                .values(status=SessionStatus.OFFLINE, ended_at=now)
+            ).rowcount
+        )
 
 
 def mark_expired(now: datetime) -> int:

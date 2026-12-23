@@ -1,8 +1,9 @@
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from hiha_agent_chat.clock import utcnow
 from hiha_agent_chat.db import SyncSessionFactory
 from hiha_agent_chat.models import Agent, AgentSession
 from hiha_agent_chat.models.enums import SessionStatus
@@ -19,7 +20,7 @@ def add_agent(agent_id: str, role: str, soul: str | None, cwd: str) -> None:
 
 def touch_in(db: Session, agent_id: str) -> AgentSession:
     """touch внутри уже открытой транзакции."""
-    now = datetime.now()
+    now = utcnow()
     last = db.scalar(
         select(AgentSession)
         .where(AgentSession.agent_id == agent_id)

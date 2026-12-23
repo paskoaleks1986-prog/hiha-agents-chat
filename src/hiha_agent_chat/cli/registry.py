@@ -1,4 +1,5 @@
 """Команды agent и session: тонкая обёртка над core.registry. Подключаются в cli/__init__.py."""
+
 import os
 
 
@@ -21,13 +22,18 @@ def register(sub) -> None:
     start = cmds.add_parser("start", help="Register a new session of an agent")
     start.add_argument("agent_id")
     start.add_argument("--pid", type=int)
-    start.add_argument("--runtime-session", help="Session id in the external runtime (e.g. Claude Code)")
+    start.add_argument(
+        "--runtime-session", help="Session id in the external runtime (e.g. Claude Code)"
+    )
     lst = cmds.add_parser("list", help="List sessions (history included)")
     lst.add_argument("--agent", help="Only this agent")
     lst.add_argument("--online", action="store_true", help="Only online sessions")
     show = cmds.add_parser("show", help="Show one session")
     show.add_argument("id", type=int)
-    for name, text in (("heartbeat", "Extend the session lease"), ("stop", "Mark the session offline")):
+    for name, text in (
+        ("heartbeat", "Extend the session lease"),
+        ("stop", "Mark the session offline"),
+    ):
         cmds.add_parser(name, help=text).add_argument("id", type=int)
     cmds.add_parser("expire", help="Mark sessions with an expired lease offline")
 
@@ -51,7 +57,9 @@ def dispatch(args) -> bool:
     try:
         match args.command, getattr(args, f"{args.command}_command"):
             case "agent", "add":
-                a = registry.register_agent(AgentIn(id=args.id, role=args.role, soul=args.soul, cwd=args.cwd))
+                a = registry.register_agent(
+                    AgentIn(id=args.id, role=args.role, soul=args.soul, cwd=args.cwd)
+                )
                 print(f"Агент {a.id} сохранён")
             case "agent", "list":
                 for a in registry.list_agents():
@@ -60,11 +68,19 @@ def dispatch(args) -> bool:
                 print(registry.get_agent(args.id).model_dump_json(indent=2))
             case "session", "start":
                 s = registry.register_session(
-                    SessionIn(agent_id=args.agent_id, pid=args.pid, runtime_session_id=args.runtime_session))
+                    SessionIn(
+                        agent_id=args.agent_id,
+                        pid=args.pid,
+                        runtime_session_id=args.runtime_session,
+                    )
+                )
                 print(_session_line(s))
             case "session", "list":
-                found = (registry.list_online_sessions(args.agent) if args.online
-                         else registry.list_sessions(args.agent))
+                found = (
+                    registry.list_online_sessions(args.agent)
+                    if args.online
+                    else registry.list_sessions(args.agent)
+                )
                 for s in found:
                     print(_session_line(s))
             case "session", "show":

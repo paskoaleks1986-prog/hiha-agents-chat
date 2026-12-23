@@ -7,7 +7,7 @@ MIGRATIONS_DIR = Path(__file__).resolve().parents[1] / "storage" / "migrations"
 
 
 def _cfg() -> Config:
-    cfg = Config()   # без ini-файла
+    cfg = Config()  # без ini-файла
     cfg.set_main_option("script_location", str(MIGRATIONS_DIR))
     return cfg
 
@@ -29,4 +29,4 @@ def stamp(revision: str = "head") -> None:
 
 
 def check() -> None:
-    command.check(_cfg())   # падает, если модели ушли вперёд миграций
+    command.check(_cfg())  # падает, если модели ушли вперёд миграций

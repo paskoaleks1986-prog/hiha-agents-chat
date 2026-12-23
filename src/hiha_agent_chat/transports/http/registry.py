@@ -1,4 +1,5 @@
 """HTTP API /api/v1. Роуты только переводят HTTP в вызовы core.registry и обратно."""
+
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import JSONResponse
 
@@ -57,6 +58,7 @@ def add_error_handlers(app: FastAPI) -> None:
     def handler(code: int):
         def _handle(request: Request, exc: registry.RegistryError):
             return JSONResponse({"detail": str(exc)}, status_code=code)
+
         return _handle
 
     app.add_exception_handler(registry.NotFound, handler(404))

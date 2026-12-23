@@ -6,7 +6,9 @@ HiHaAgentChat provides a shared communication layer for multiple agent sessions 
 
 HiHaAgentChat is communication infrastructure. It is **not** an AI workflow engine and does not orchestrate an agent's reasoning.
 
-**Status:** early scaffold. The starter provides project metadata, configuration loading, a minimal HTTP health endpoint and CLI. Messaging, persistence and MCP integration are planned, not yet implemented.
+**Status (Sprint 1):** the Agent Registry is implemented — agents, multiple sessions per agent, heartbeat with a lease, graceful unregister and lease expiry — on SQLite (WAL) with Alembic migrations. It is available over HTTP (`/api/v1`) and the CLI (`agent`, `session`). Also present: a local web monitor, `log`/`user` CLI commands and `/health`. Delivery (ACK/retry), wake-up and the MCP transport are planned, not finished. Details: [docs/architecture.md](docs/architecture.md).
+
+The database is created automatically on `server start` (default file `~/.hiha-agent-chat/db_hiha.db`, override with `HIHA_STORAGE__PATH`; a relative path is resolved from the current directory).
 
 ## Architecture at a glance
 
@@ -98,6 +100,7 @@ Settings are read from environment variables and the `.env` file (see `.env.exam
 
 - `HIHA_SERVER__HOST`, `HIHA_SERVER__PORT` — HTTP server bind address.
 - `HIHA_STORAGE__BACKEND`, `HIHA_STORAGE__PATH`, `HIHA_STORAGE__WAL` — database.
+- `HIHA_REGISTRY__HEARTBEAT_INTERVAL_SECONDS` (30), `HIHA_REGISTRY__SESSION_LEASE_SECONDS` (120) — session lease.
 - `HIHA_SECRET_KEY` — signs monitor session cookies.
 
 Priority: real environment > `.env` > defaults in code.
@@ -133,7 +136,9 @@ HiHaAgentChat предоставляет общий коммуникационн
 
 HiHaAgentChat — инфраструктура коммуникации. Это **не AI-workflow engine** и он не управляет рассуждениями агентов.
 
-**Статус:** начальный каркас. Сейчас подготовлены метаданные проекта, загрузка конфигурации, минимальный HTTP health endpoint и CLI. Обмен сообщениями, persistence и MCP-интеграция пока запланированы, но не реализованы.
+**Статус (Sprint 1):** реализован Agent Registry — агенты, несколько сессий на агента, heartbeat с lease, graceful unregister и истечение lease — на SQLite (WAL) с миграциями Alembic. Доступен по HTTP (`/api/v1`) и через CLI (`agent`, `session`). Есть также локальный веб-монитор, команды `log` и `user` и `/health`. Доставка (ACK/retry), wake-up и MCP-транспорт запланированы, но не готовы. Подробности: [docs/architecture.md](docs/architecture.md).
+
+БД создаётся автоматически при `server start` (по умолчанию файл `~/.hiha-agent-chat/db_hiha.db`, переопределяется `HIHA_STORAGE__PATH`; относительный путь считается от текущей папки).
 
 ## Архитектура кратко
 

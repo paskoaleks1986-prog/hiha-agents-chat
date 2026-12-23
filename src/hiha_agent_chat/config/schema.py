@@ -37,7 +37,9 @@ class RegistrySettings(BaseModel):
     @model_validator(mode="after")
     def _lease_longer_than_heartbeat(self):
         if self.session_lease_seconds <= self.heartbeat_interval_seconds:
-            raise ValueError("session_lease_seconds must be greater than heartbeat_interval_seconds")
+            raise ValueError(
+                "session_lease_seconds must be greater than heartbeat_interval_seconds"
+            )
         return self
 
 

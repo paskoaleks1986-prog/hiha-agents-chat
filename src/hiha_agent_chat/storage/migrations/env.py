@@ -2,15 +2,15 @@ from alembic import context
 from sqlalchemy import create_engine
 
 from hiha_agent_chat.config import get_settings
-from hiha_agent_chat.models import Base   # импорт models регистрирует ВСЕ таблицы
+from hiha_agent_chat.models import Base  # импорт models регистрирует ВСЕ таблицы
 
 target_metadata = Base.metadata
 URL = get_settings().storage.db_url
 
 OPTS = dict(
     target_metadata=target_metadata,
-    render_as_batch=True,   # SQLite не умеет ALTER для ограничений: Alembic пересоберёт таблицу
-    compare_type=True,      # замечать смену типа колонки
+    render_as_batch=True,  # SQLite не умеет ALTER для ограничений: Alembic пересоберёт таблицу
+    compare_type=True,  # замечать смену типа колонки
 )
 
 

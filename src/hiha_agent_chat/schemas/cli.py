@@ -1,4 +1,5 @@
 """Контракты чтения из БД: то, что репозитории отдают CLI и монитору."""
+
 from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict

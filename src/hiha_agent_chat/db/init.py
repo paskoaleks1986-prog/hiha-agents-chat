@@ -7,7 +7,8 @@ from hiha_agent_chat.db import async_engine, sync_engine
 from hiha_agent_chat.db.migrate import upgrade
 from hiha_agent_chat.models import Base
 
-EXPECTED_TABLES = set(Base.metadata.tables)   # берём из моделей, список не дублируем
+EXPECTED_TABLES = set(Base.metadata.tables)  # берём из моделей, список не дублируем
+
 
 def drop_db() -> bool:
     """Удалить файл SQLite вместе с WAL-файлами. True — удалили, False — файла не было."""
@@ -27,6 +28,7 @@ def drop_db() -> bool:
     for suffix in ("", "-wal", "-shm"):
         Path(f"{path}{suffix}").unlink(missing_ok=True)
     return True
+
 
 def check_db() -> dict:
     """Состояние БД без побочных эффектов (файл не создаёт)."""

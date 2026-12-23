@@ -6,7 +6,13 @@ from hiha_agent_chat.db import sync_engine
 from hiha_agent_chat.db.init import drop_db, init_db
 
 EXPECTED_TABLES = {
-    "agents", "agent_sessions", "topics", "messages", "recipients", "attachments", "users",
+    "agents",
+    "agent_sessions",
+    "topics",
+    "messages",
+    "recipients",
+    "attachments",
+    "users",
 }
 
 

@@ -4,6 +4,7 @@ import time
 from datetime import datetime, timedelta
 from typing import Protocol
 
+from hiha_agent_chat.clock import to_local, utcnow
 from hiha_agent_chat.schemas.cli import MessageOut as Message
 
 
@@ -13,11 +14,11 @@ class Fetch(Protocol):
     def __call__(
         self,
         *,
-        limit: int | None = None,        # только N самых новых
-        after_id: int | None = None,     # только новее этого id
-        before_id: int | None = None,    # только старше этого id
-        since: datetime | None = None,   # только не раньше этого времени
-        agent_id: str | None = None,     # только этот агент
+        limit: int | None = None,  # только N самых новых
+        after_id: int | None = None,  # только новее этого id
+        before_id: int | None = None,  # только старше этого id
+        since: datetime | None = None,  # только не раньше этого времени
+        agent_id: str | None = None,  # только этот агент
     ) -> list[Message]: ...
 
 
@@ -30,7 +31,7 @@ def cut(text: str, width: int | None) -> str:
 def fmt(msg: Message, width: int | None) -> str:
     body = cut(msg.text_msg, width).replace("\n", "\n    ")
     to = ", ".join(r.agent_id for r in msg.recipients)
-    return f"#{msg.id}  {msg.sender_id} → {to}  {msg.created_at:%Y-%m-%d %H:%M}\n    {body}\n"
+    return f"#{msg.id}  {msg.sender_id} → {to}  {to_local(msg.created_at):%Y-%m-%d %H:%M}\n    {body}\n"
 
 
 def run(fetch: Fetch, argv: list[str] | None = None) -> None:
@@ -44,7 +45,7 @@ def run(fetch: Fetch, argv: list[str] | None = None) -> None:
     args = p.parse_args(argv)
 
     width = None if args.full else 200
-    since = datetime.now() - timedelta(days=args.days) if args.days else None
+    since = utcnow() - timedelta(days=args.days) if args.days else None
     limit = args.n or (None if since else 10)
     msgs = fetch(limit=limit, since=since, agent_id=args.agent, before_id=args.before)
 
