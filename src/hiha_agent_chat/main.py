@@ -4,6 +4,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from hiha_agent_chat import __version__, monitor
 from hiha_agent_chat.config import get_settings
+from hiha_agent_chat.transports.http import registry
 
 app = FastAPI(
     title="HiHaAgentChat",
@@ -15,7 +16,8 @@ app.add_middleware(SessionMiddleware,
                    secret_key=get_settings().secret_key.get_secret_value()
 )
 app.include_router(monitor.router)
-# TODO: HTTP API (transports/http/routes) подключить здесь же
+app.include_router(registry.router)
+registry.add_error_handlers(app)
 
 
 @app.get("/health", tags=["system"])
