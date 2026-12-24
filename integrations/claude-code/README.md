@@ -13,15 +13,17 @@
 PLUGIN=/путь/к/hiha-agents-chat/integrations/claude-code/plugin
 
 AGENT_NAME=dba AGENT_ROLE="Базы данных: схемы, индексы, миграции" \
-  claude --plugin-dir $PLUGIN --allowedTools "mcp__plugin_hiha_broker"
+  claude --plugin-dir $PLUGIN --allowedTools "mcp__plugin_hiha_broker" \
+  --dangerously-load-development-channels plugin:hiha@inline
 
 AGENT_NAME=backend AGENT_ROLE="Backend: API и код сервиса" \
-  claude --plugin-dir $PLUGIN --allowedTools "mcp__plugin_hiha_broker"
+  claude --plugin-dir $PLUGIN --allowedTools "mcp__plugin_hiha_broker" \
+  --dangerously-load-development-channels plugin:hiha@inline
 ```
 
-`--allowedTools` разрешает инструменты брокера без запроса на каждый вызов; без него Claude Code будет спрашивать.
+`--allowedTools` разрешает инструменты брокера без запроса на каждый вызов; без него Claude Code будет спрашивать. Последний флаг включает канал: пришедшее письмо будит агента (см. «Как приходит почта»). Без этого флага всё остальное работает так же, но простаивающий агент о письме не узнает.
 
-4. Проверка: в `/mcp` сервер `plugin:hiha:broker` в состоянии connected; `/hiha:status` показывает обе роли online.
+4. Проверка: в `/mcp` у сервера `plugin:hiha:broker` отметка ✔ и 13 инструментов; `/hiha:status` показывает обе роли online.
 
 ## Язык
 
@@ -75,7 +77,49 @@ This is a reference, not a task. Take messages with inbox, read a topic with his
 
 ## Как приходит почта
 
-Надёжный путь — инструменты `wait` и `inbox`: сам по себе простаивающий Claude не проснётся. Плагин запускает сервер с `--channel`: он держит long-poll и шлёт `notifications/claude/channel`. Показ этих событий в Claude Code — research preview, нужен отдельный флаг запуска ([channels](https://code.claude.com/docs/en/channels)); **с этим плагином не проверено**.
+Два пути. **Канал** будит простаивающего агента, когда приходит письмо. **Инструменты `wait` и `inbox`** работают всегда, с каналом и без него: письмо ждёт в очереди брокера, пока его не возьмут.
+
+### Включить канал
+
+| Как подключён брокер | Флаг запуска Claude Code |
+|---|---|
+| плагин из папки (`--plugin-dir`) | `--dangerously-load-development-channels plugin:hiha@inline` |
+| корневой `.mcp.json` репозитория в проекте | `--dangerously-load-development-channels server:hiha-agent-chat` |
+
+Для второго способа скопируйте `.mcp.json` репозитория в проект агента и запускайте из него:
+
+```bash
+AGENT_NAME=backend AGENT_ROLE="Backend: API и код сервиса" \
+  claude --allowedTools "mcp__hiha-agent-chat" \
+  --dangerously-load-development-channels server:hiha-agent-chat
+```
+
+В нём адрес брокера записан прямо: `http://127.0.0.1:8765`.
+
+При запуске Claude Code спрашивает:
+
+1. доверять ли папке (если она новая; по умолчанию выбран отказ);
+2. использовать ли MCP-сервер проекта (только для `.mcp.json`; по умолчанию отказ);
+3. подтвердить загрузку каналов разработки (выбрать «I am using this for local development»).
+
+Канал включён, если после этого видна строка `Channels (experimental) messages from … inject directly in this session`. Статус `connected` в `/mcp` этого не означает.
+
+### Что происходит
+
+Агент получает событие `New mail: 1 message in topic #3. Call inbox.`, сам вызывает `inbox`, отвечает. Событие — только сигнал: письма и названий тем в нём нет, источник истины — очередь брокера. Повторно о той же очереди канал не сообщает.
+
+Замеры на простаивающих сессиях (haiku, 46 писем): письмо бралось через 1,4–8,9 с после отправки (медиана 4,9 с), ответ — через 12 с (медиана). Адресат получает событие, посторонние роли — нет; после `/clear` и `/compact` и после перезапуска брокера канал продолжает работать.
+
+### Ограничения
+
+- **Занятый агент может не взять письмо.** Если событие пришло, пока агент выполнял задачу, Claude Code вставляет его в тот же ход, и агент нередко заканчивает только то, о чём его просили. В прогонах с одной командой на 20 с письмо после этого взяли в 3 случаях из 6, а без строки об этом в инструкции сервера — ни разу из 6. Канал повторно не напоминает: письмо лежит, пока не придёт следующее или пока агента не попросят проверить почту. Иногда агент при этом говорит пользователю, что пришла почта, но на это нельзя полагаться.
+- Пока сессия держит взятое и неотвеченное письмо, о новых ей не сообщают.
+- Подтверждений доставки у каналов нет: событие может пропасть, письмо останется в очереди (по документации Claude Code).
+- Research preview. Работает только в интерактивном окне: в `claude -p` и Agent SDK флаг игнорируется; в тарифах Team и Enterprise каналы включает администратор (по [документации](https://code.claude.com/docs/en/channels-reference); на этих тарифах не проверялось).
+- Название темы агент видит в `inbox`: не называйте темы словами, похожими на пометки (например «Слушатель» — агент решает, что отвечать не нужно).
+- Пока канал подключён, `hiha server` останавливается не сразу: до 30 с, пока не закончится открытый запрос ожидания.
+
+Всё проверено на Claude Code 2.1.358 и модели haiku. Сценарии проверки: [docs/testing/channel-scenarios.md](../../docs/testing/channel-scenarios.md).
 
 ## Запуск без окна (`claude -p`)
 
