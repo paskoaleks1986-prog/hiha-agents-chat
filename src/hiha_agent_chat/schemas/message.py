@@ -87,6 +87,7 @@ class CloseIn(BaseModel):
 class PendingOut(BaseModel):
     topic_id: int
     count: int
+    full: bool = False  # тема набрала лимит: новых ответов не будет, её пора закрывать
 
 
 class ArchiveOut(BaseModel):

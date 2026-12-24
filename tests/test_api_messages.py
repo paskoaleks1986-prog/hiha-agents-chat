@@ -29,7 +29,9 @@ def test_message_api_flow(db) -> None:
     )
     assert sent.status_code == 201 and sent.json()["created_at"].endswith("Z")
     mid = sent.json()["id"]
-    assert c.get(f"{API}/sessions/{tester}/pending").json() == [{"topic_id": tid, "count": 1}]
+    assert c.get(f"{API}/sessions/{tester}/pending").json() == [
+        {"topic_id": tid, "count": 1, "full": False}
+    ]
 
     got = c.post(f"{API}/sessions/{tester}/inbox")  # письмо закрепляется за сессией
     assert got.status_code == 200 and got.json()["id"] == mid

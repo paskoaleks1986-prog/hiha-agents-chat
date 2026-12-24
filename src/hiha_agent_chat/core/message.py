@@ -96,12 +96,18 @@ def delivery_status(message_id: int) -> list[DeliveryOut]:
     msg = chat.get_message(message_id)
     limit = _limit()
     if limit and chat.token_stats(topic_id=msg.topic_id)[1] >= limit:
+        opener = chat.get_topic(msg.topic_id).opened_by
         warning = (
-            f"Topic {msg.topic_id} reached the limit of {limit} messages: nothing from it is "
-            "delivered any more; the agent that opened it must conclude it"
+            f"Topic {msg.topic_id} reached the limit of {limit} messages: only {opener!r}, who "
+            "opened it, still receives its letters and must close it with a summary"
         )
+        online = len(registry.list_online_sessions(opener))
         return [
-            DeliveryOut(agent_id=r.agent_id, online_sessions=0, warning=warning)
+            DeliveryOut(
+                agent_id=r.agent_id,
+                online_sessions=online if r.agent_id == opener else 0,
+                warning=warning,
+            )
             for r in msg.recipients
         ]
     for rec in msg.recipients:
@@ -165,6 +171,11 @@ def pending(session_id: int) -> dict[int, int]:
     """Сколько писем ждёт сессию по темам. Ничего не закрепляет."""
     registry.heartbeat(session_id)
     return chat.pending(session_id, _hold(), _limit(), _per_role())
+
+
+def full_topics(topic_ids: list[int]) -> set[int]:
+    """Темы, набравшие лимит писем: ответов в них больше не будет."""
+    return chat.full_topics(topic_ids, _limit())
 
 
 # --- чтение без сессии (журнал, список тем) ---

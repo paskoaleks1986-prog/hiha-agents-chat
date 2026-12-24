@@ -130,6 +130,12 @@ def wait(count: int = 1, timeout: int = 50) -> str:
     while True:
         rows = _call("pending")
         total = sum(r["count"] for r in rows)
+        full = [f"#{r['topic_id']}" for r in rows if r.get("full")]
+        if full and total < count:  # ждать дальше нечего: писать туда может только эта роль
+            return (
+                f"Ждёт писем: {total} из {count}. Лимит писем исчерпан в теме {', '.join(full)}: "
+                "новых ответов там не будет. Прочитай history(topic_id) и закрой её close_topic"
+            )
         if total >= count or time.monotonic() >= deadline:
             return f"Ждёт писем: {total}" + ("" if total >= count else f" из {count}")
         time.sleep(min(3, max(deadline - time.monotonic(), 0)))
