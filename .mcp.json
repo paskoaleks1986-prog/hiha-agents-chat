@@ -1,12 +1,11 @@
 {
   "mcpServers": {
-    "handoff": {
-      "command": "/путь/repo/.venv/bin/python",
-      "args": ["/путь/repo/transports/mcp/claude/channel.py"],
+    "hiha-agent-chat": {
+      "command": "hiha_agent_chat",
+      "args": ["mcp", "--channel"],
       "env": {
-        "PYTHONPATH": "/путь/repo",
-        "HANDOFF_DB": "sqlite:////путь/repo/handoff.db",
-        "AGENT_NAME": "${AGENT_NAME:-}"
+        "AGENT_NAME": "${AGENT_NAME:-}",
+        "HIHA_BROKER_URL": "http://127.0.0.1:8765"
       }
     }
   }

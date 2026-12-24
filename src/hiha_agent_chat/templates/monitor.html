@@ -8,13 +8,17 @@
   pre  { white-space: pre-wrap; margin: 4px 0 12px }
   .msg { border-left: 3px solid #ccc; padding-left: 8px }
   form { margin-bottom: 12px }
+  table { font-size: 0.9em; margin-bottom: 12px }
+  td { padding: 0 10px 0 0 }
+  tr.offline { color: #999 }
+  .sum { color: #555; margin: 0 0 8px }
 </style>
 
 <form hx-get="/log" hx-target="#log"
       hx-trigger="load, change, every 2s [!document.getElementById('pause').checked]">
   <select name="topic">
     <option value="">все темы</option>
-    {% for t in topics %}<option value="{{ t.id }}">{{ t.title }} ({{ t.status }})</option>{% endfor %}
+    {% for t in topics %}<option value="{{ t.id }}">{{ "! " if t.priority == "super" }}{{ t.title }} ({{ t.status }})</option>{% endfor %}
   </select>
   <select name="agent">
     <option value="">все агенты</option>
@@ -28,4 +32,5 @@
   <label><input type="checkbox" id="pause"> пауза</label>
   <a href="/logout">выйти</a>
 </form>
+<div hx-get="/sessions" hx-trigger="load, every 5s"></div>
 <div id="log"></div>

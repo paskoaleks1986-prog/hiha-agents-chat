@@ -1,41 +1,68 @@
+from datetime import timedelta
+
 from fastapi.testclient import TestClient
 
+from hiha_agent_chat.clock import utcnow
+from hiha_agent_chat.core import message
 from hiha_agent_chat.main import app
-from hiha_agent_chat.storage.repositories import agent_and_session as agents
-from hiha_agent_chat.storage.repositories import chat, user
+from hiha_agent_chat.models import TopicStatus
+from hiha_agent_chat.schemas.registry import AgentIn, SessionIn
+from hiha_agent_chat.storage.repositories import chat, registry, user
 
 
-def _agents(*names: str) -> None:
-    for n in names:
-        agents.add_agent(n, role=n, soul=None, cwd=".")
+def _session(role: str) -> int:
+    """Роль (создаётся при необходимости) и её новая живая сессия."""
+    registry.upsert_agent(AgentIn(id=role, role=role))
+    now = utcnow()
+    return registry.add_session(SessionIn(agent_id=role), now, now + timedelta(hours=1)).id
 
 
 def test_message_flow(db) -> None:
-    _agents("alice", "bob", "carol")
-    topic = chat.create_topic("тема")
-    first = chat.send("alice", ["bob"], "привет", topic_id=topic)
-    reply = chat.send("bob", ["alice"], "ответ", reply_to=first)  # тема берётся у родителя
-    chat.send("carol", ["alice"], "c->a", topic_id=topic)
+    alice, bob = _session("alice"), _session("bob")
+    topic = chat.create_topic("тема", "alice")
+    first = chat.send(alice, ["bob"], "привет", topic_id=topic)
 
-    assert [m.text_msg for m in chat.inbox("bob")] == ["привет"]
-    assert chat.inbox("bob") == []  # уже прочитано
+    assert chat.inbox(bob).text_msg == "привет"
+    assert chat.inbox(bob).id == first  # пока не ответил, письмо остаётся за ним
+    reply = chat.send(bob, ["alice"], "ответ", reply_to=first)  # тема берётся у родителя
+    assert chat.inbox(bob) is None  # ответил, письмо закрыто
 
     msgs = chat.fetch()
-    assert [m.id for m in msgs][:2] == [first, reply]
-    assert msgs[1].topic_id == topic
-    assert msgs[0].recipients[0].read_at is not None  # bob прочитал
+    assert [m.id for m in msgs] == [first, reply]
+    assert msgs[1].topic_id == topic and msgs[1].sender_id == "bob"
+    assert msgs[0].recipients[0].read_at is not None
     assert [m.text_msg for m in chat.fetch(agent_id="bob")] == ["привет", "ответ"]
-    assert [m.text_msg for m in chat.fetch(limit=1)] == ["c->a"]  # самое новое
+
+
+def test_inbox_claims_and_reclaims(db) -> None:
+    dev, t1, t2 = _session("dev"), _session("tester"), _session("tester")
+    topic = chat.create_topic("задачи", "dev")
+    m1 = chat.send(dev, ["tester"], "задача 1", topic_id=topic)
+    m2 = chat.send(dev, ["tester"], "задача 2", topic_id=topic)
+
+    assert chat.pending(t1) == {topic: 2}
+    assert chat.inbox(t1).id == m1  # FIFO: самое старое
+    assert chat.inbox(t2).id == m2  # m1 закреплено за t1
+    assert chat.inbox(t1).id == m1  # свои письма отдаются первыми
+
+    chat.send(t1, ["dev"], "готово 1", reply_to=m1)
+    assert chat.inbox(t1) is None  # m2 у живой t2
+
+    registry.set_offline(t2, utcnow())  # t2 закрылась, не ответив
+    assert chat.inbox(t1).id == m2  # брошенное письмо перехвачено
+
+    chat.set_status(topic, TopicStatus.CLOSED, by="dev")
+    assert chat.inbox(t1) is None and chat.pending(t1) == {}  # в закрытой теме писем не раздаём
 
 
 def test_as_tree(db) -> None:
-    _agents("alice", "bob")
-    topic = chat.create_topic("t")
-    old = chat.send("alice", ["bob"], "старая", topic_id=topic)
-    chat.send("alice", ["bob"], "новая", topic_id=topic)
-    chat.send("bob", ["alice"], "ответ в старой", reply_to=old)
+    alice, bob = _session("alice"), _session("bob")
+    topic = chat.create_topic("t", "alice")
+    old = chat.send(alice, ["bob"], "старая", topic_id=topic)
+    chat.send(alice, ["bob"], "новая", topic_id=topic)
+    chat.send(bob, ["alice"], "ответ в старой", reply_to=old)
 
-    rows = chat.as_tree(chat.fetch(), newest_first=True)
+    rows = message.as_tree(chat.fetch(), newest_first=True)
 
     # ветка со свежим ответом выше, ответ вложен глубже родителя
     assert [(d, m.text_msg) for d, m in rows] == [
@@ -46,8 +73,9 @@ def test_as_tree(db) -> None:
 
 
 def test_monitor_login(db) -> None:
-    _agents("alice", "bob")
-    chat.send("alice", ["bob"], "видно в мониторе", topic_id=chat.create_topic("Тема"))
+    alice = _session("alice")
+    _session("bob")
+    chat.send(alice, ["bob"], "видно в мониторе", topic_id=chat.create_topic("Тема", "alice"))
     user.add_user("neo", "matrix")
     c = TestClient(app, follow_redirects=False)
 
@@ -56,4 +84,26 @@ def test_monitor_login(db) -> None:
     assert c.post("/login", data={"username": "neo", "password": "matrix"}).status_code == 303
 
     assert "Тема" in c.get("/").text
-    assert "видно в мониторе" in c.get("/log").text
+    log = c.get("/log").text
+    assert (
+        "видно в мониторе" in log and "alice@1" in log and "bob" in log
+    )  # отправитель с номером сессии
+    assert "ток." in log and "всего в чате: 1 писем" in log  # токены у письма и итоги
+    assert "alice" in c.get("/sessions").text and "online" in c.get("/sessions").text
+
+
+def test_login_is_throttled(db) -> None:
+    from hiha_agent_chat import monitor
+
+    monitor._failures.clear()
+    user.add_user("neo", "matrix")
+    c = TestClient(app, follow_redirects=False)
+    bad = {"username": "neo", "password": "bad"}
+
+    assert [c.post("/login", data=bad).status_code for _ in range(monitor.MAX_FAILS)] == [401] * 5
+    r = c.post(
+        "/login", data={"username": "neo", "password": "matrix"}
+    )  # верный пароль тоже закрыт
+    assert r.status_code == 429 and "Retry-After" in r.headers
+    monitor._failures.clear()
+    assert c.post("/login", data={"username": "neo", "password": "matrix"}).status_code == 303

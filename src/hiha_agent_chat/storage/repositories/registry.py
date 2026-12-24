@@ -1,19 +1,22 @@
 from datetime import datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import case, select, update
 
 from hiha_agent_chat.db import SyncSessionFactory
-from hiha_agent_chat.models import Agent, AgentSession, SessionStatus
+from hiha_agent_chat.models import Agent, AgentSession
 from hiha_agent_chat.schemas.registry import AgentIn, AgentRead, SessionIn, SessionRead
 
-_ONLINE = AgentSession.status == SessionStatus.ONLINE
+_OPEN = AgentSession.ended_at.is_(None)  # не закрыта; живость дополнительно требует lease
 
 
-def upsert_agent(data: AgentIn) -> AgentRead:
+def upsert_agent(data: AgentIn) -> tuple[AgentRead, bool]:
+    """(агент, создан ли заново)."""
     with SyncSessionFactory.begin() as db:
-        agent = db.merge(Agent(**data.model_dump()))
+        created = db.get(Agent, data.id) is None
+        # незаданные поля (например soul) существующего агента не затираем
+        agent = db.merge(Agent(**data.model_dump(exclude_unset=True)))
         db.flush()
-        return AgentRead.model_validate(agent)
+        return AgentRead.model_validate(agent), created
 
 
 def get_agent(agent_id: str) -> AgentRead | None:
@@ -27,14 +30,37 @@ def list_agents() -> list[AgentRead]:
         return [AgentRead.model_validate(a) for a in db.scalars(select(Agent).order_by(Agent.id))]
 
 
-def add_session(data: SessionIn, now: datetime, lease_until: datetime) -> SessionRead:
+def add_session(
+    data: SessionIn, now: datetime, lease_until: datetime, token_hash: str | None = None
+) -> SessionRead:
     with SyncSessionFactory.begin() as db:
         row = AgentSession(
-            **data.model_dump(), started_at=now, last_activity_at=now, lease_expires_at=lease_until
+            **data.model_dump(),
+            started_at=now,
+            last_activity_at=now,
+            lease_expires_at=lease_until,
+            token_hash=token_hash,
         )
         db.add(row)
         db.flush()
         return SessionRead.model_validate(row)
+
+
+def set_callback(session_id: int, url: str | None) -> SessionRead | None:
+    """Задаёт или снимает callback живой сессии. None — сессии нет или она закрыта."""
+    with SyncSessionFactory.begin() as db:
+        row = db.scalar(
+            update(AgentSession)
+            .where(AgentSession.id == session_id, _OPEN)
+            .values(callback_url=url)
+            .returning(AgentSession)
+        )
+        return SessionRead.model_validate(row) if row else None
+
+
+def get_token_hash(session_id: int) -> str | None:
+    with SyncSessionFactory() as db:
+        return db.scalar(select(AgentSession.token_hash).where(AgentSession.id == session_id))
 
 
 def get_session(session_id: int) -> SessionRead | None:
@@ -52,7 +78,7 @@ def list_sessions(agent_id: str | None = None) -> list[SessionRead]:
 
 
 def list_online(now: datetime, agent_id: str | None = None) -> list[SessionRead]:
-    q = select(AgentSession).where(_ONLINE, AgentSession.lease_expires_at > now)
+    q = select(AgentSession).where(_OPEN, AgentSession.lease_expires_at > now)
     if agent_id:
         q = q.where(AgentSession.agent_id == agent_id)
     with SyncSessionFactory() as db:
@@ -64,8 +90,15 @@ def extend_lease(session_id: int, now: datetime, lease_until: datetime) -> Sessi
     with SyncSessionFactory.begin() as db:
         row = db.scalar(
             update(AgentSession)
-            .where(AgentSession.id == session_id, _ONLINE, AgentSession.lease_expires_at > now)
-            .values(last_activity_at=now, lease_expires_at=lease_until)
+            .where(AgentSession.id == session_id, _OPEN, AgentSession.lease_expires_at > now)
+            .values(
+                last_activity_at=now,
+                # lease только растёт: короткий вызов не должен сокращать срок удержания письма
+                lease_expires_at=case(
+                    (AgentSession.lease_expires_at > lease_until, AgentSession.lease_expires_at),
+                    else_=lease_until,
+                ),
+            )
             .returning(AgentSession)
         )
         return SessionRead.model_validate(row) if row else None
@@ -77,8 +110,8 @@ def set_offline(session_id: int, now: datetime) -> bool:
         return bool(
             db.execute(
                 update(AgentSession)
-                .where(AgentSession.id == session_id, _ONLINE)
-                .values(status=SessionStatus.OFFLINE, ended_at=now)
+                .where(AgentSession.id == session_id, _OPEN)
+                .values(ended_at=now)
             ).rowcount
         )
 
@@ -88,6 +121,6 @@ def mark_expired(now: datetime) -> int:
     with SyncSessionFactory.begin() as db:
         return db.execute(
             update(AgentSession)
-            .where(_ONLINE, AgentSession.lease_expires_at <= now)
-            .values(status=SessionStatus.OFFLINE, ended_at=AgentSession.lease_expires_at)
+            .where(_OPEN, AgentSession.lease_expires_at <= now)
+            .values(ended_at=AgentSession.lease_expires_at)
         ).rowcount

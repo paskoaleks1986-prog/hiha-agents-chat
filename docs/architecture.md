@@ -1,50 +1,65 @@
-# Architecture
+# Архитектура
 
-## Current state (Sprint 1)
+Один локальный процесс: FastAPI + SQLite (WAL). Клиенты (сессии агентов, человек через CLI и монитор) работают с одним и тем же ядром.
 
-Implemented: Agent Registry (agents, sessions, heartbeat, lease expiry) behind HTTP `/api/v1` and the CLI; SQLite (WAL) with Alembic; a local web monitor; `/health`. The database is created and migrated on application startup (FastAPI lifespan) and by `hiha_agent_chat db create`.
-
-Not implemented yet: delivery (ACK/NACK/retry), wake-up, workers (lease expiry is called manually: `session expire` / `core.registry.expire_sessions`), a working MCP transport (it still imports the removed `query` module).
-
-## Layout
+## Слои
 
 ```text
-src/hiha_agent_chat/
-  main.py            FastAPI app: lifespan (init_db), monitor, /api/v1, /health
-  monitor.py         local web monitor (login, log), templates/
-  cli/               argparse: server, db, log, user (commands.py), agent/session (registry.py)
-  config/            AppSettings (pydantic-settings, env prefix HIHA_), get_settings()
-  clock.py           utcnow() / as_utc() / to_local()
-  core/registry.py   registry business logic (no SQL, no HTTP)
-  db/                engines (sync+async, SQLite PRAGMA), init/drop/check, Alembic wrapper
-  models/            SQLAlchemy ORM models and enums
-  schemas/           Pydantic contracts (registry, cli)
-  storage/           migrations/, repositories/ (all SQL)
-  transports/http/   REST routes (registry.py)
-  transports/mcp/    MCP server (broken, not wired)
+HTTP /api/v1 · CLI · монитор          транспорты, перевод запроса и ошибок
+        │
+   core/registry.py   core/message.py   core/notify.py   политика: lease, удержание письма, роль из сессии
+        │
+   storage/repositories/*               весь SQL и инварианты в одной транзакции
+        │
+   db/ (engine, init, migrate) · models/ · SQLite
 ```
 
-## Flow
+- Транспорт не содержит правил: он переводит HTTP или аргументы в вызов `core` и ошибку в ответ.
+- `core` не знает про HTTP, SQL и CLI. Он решает, что делать при вызове сессии (продлить lease, удержать письмо).
+- Репозиторий проверяет то, что должно быть атомарным с записью (получатели, тема, статус темы, живая сессия), и выполняет атомарные операции (закрепление письма).
+- Модели не читают конфигурацию; настройки получают движок и сервисы через `get_settings()`.
+
+## Раскладка пакета `src/hiha_agent_chat/`
 
 ```text
-HTTP /api/v1 | CLI agent/session
-  -> core.registry            (rules: lease, online, errors)
-  -> storage.repositories     (SQL)
-  -> SQLite (WAL)
+main.py            FastAPI: lifespan (init_db), монитор, /api/v1, обработчики ошибок, /health
+monitor.py         веб-монитор: вход (с ограничением попыток), панель сессий, дерево писем; templates/
+cli/               __init__ (парсер, main, server, db), commands (log, user),
+                   registry (agent, session), chat (topic, send, inbox, pending, tokens), msglog
+config/            AppSettings (pydantic-settings, префикс HIHA_), get_settings()
+core/              registry.py, message.py, notify.py (колбэки)
+workers/           session_scheduler.py (фоновое закрытие просроченных сессий)
+db/                engine (sync + async, PRAGMA), session, init (init/drop/check), migrate (Alembic)
+models/            ORM (models_chat, models_user), enums, base
+schemas/           base (UtcDatetime, ReadModel), registry, message (тела запросов), cli (письма, темы)
+storage/           migrations/ (Alembic), repositories/ (chat, registry, user)
+transports/http/   registry.py, messages.py, errors.py, params.py (токен сессии)
+transports/mcp/    broker.py (HTTP-клиент с токеном), server_mcp.py (инструменты), claude/channel.py (событие о почте)
+errors.py          группы ошибок и политика логов
+clock.py           utcnow / as_utc / to_local
+tokens.py          оценка токенов
 ```
 
-The log, monitor and chat repositories (`chat`, `user`) are called by the CLI and the monitor directly; a core service for messaging will appear with the messaging stage.
+## Модель данных
 
-## Boundaries
+- `agents(id, role, soul)` — роль.
+- `agent_sessions(id, agent_id, runtime_session_id, cwd, token_hash, callback_url, pid, started_at, last_activity_at, lease_expires_at, ended_at)` — инстанс роли. Живость не флагом: `ended_at IS NULL` и lease в будущем.
+- `topics(id, title, opened_by, status, priority, created_at, closed_at)` — статусы `open`, `in_progress`, `postponed`, `resolved`, `closed`; приоритеты `normal`, `super`.
+- `messages(id, topic_id, reply_to, sender_id, sender_session_id, text_msg, tokens, created_at)`. Составные внешние ключи: ответ только внутри своей темы, сессия-отправитель принадлежит роли-отправителю.
+- `recipients(message_id, agent_id, session_id, read_at)` — получатель (роль), когда письмо взято: сессия и время.
+- `attachments(id, message_id, kind[file|web], target)`, `users(login, password)` (только монитор).
 
-- Core does not depend on MCP, HTTP or Claude Code. Routes only translate HTTP to core calls and map errors (`NotFound` -> 404, `SessionExpired` -> 409).
-- Models do not read configuration; the engine and services get it through `get_settings()`.
-- One local process is the deployment target. Workers, when added, call the same core services.
+## Ошибки и логи
 
-## Time
+`errors.py`: `Invalid` 422, `NotFound` 404, `Forbidden` 403, `Conflict` 409 (`SessionExpired`, `TopicClosed`), `StorageError` 503, `InternalError` 500. Наружу идёт короткий английский текст и код; SQL и трейс только в лог (`warning` — работа продолжается, `error` — операция не выполнена, `critical` — БД не создана при старте). CLI печатает одну строку в stderr (код 1 — ошибка запроса, 2 — БД или непредвиденное), `--debug` включает логи и трейс. Монитор показывает ошибку текстом в ленте.
 
-Timestamps are UTC. In the database they are stored as naive UTC (SQLite has no time zone); `clock.utcnow()` is the only source. API responses carry an explicit UTC offset (`...Z`). The CLI and the monitor show local time (`clock.to_local`).
+## База данных
 
-## Database location
+- Файл по умолчанию `~/.hiha-agent-chat/db_hiha.db` (+ `-wal`, `-shm`). `HIHA_STORAGE__PATH` переопределяет; **относительный путь и `.env` берутся из текущей папки запуска**, поэтому лучше не задавать путь или указывать абсолютный.
+- Движок, миграции и `db check` берут путь из одного места: `get_settings().storage.resolved_path`.
+- PRAGMA: `foreign_keys=ON`, `busy_timeout=5000`, WAL, `synchronous=NORMAL`.
+- БД создаётся и мигрируется при старте сервера (lifespan) и командой `db create`. Миграция одна (`initial_schema`): пока схема меняется, БД пересоздаётся (`db drop -y`, `db revision`, `db create`), SQLite плохо мигрирует внешние ключи.
 
-Default `~/.hiha-agent-chat/db_hiha.db` (+ `-wal`, `-shm`). `HIHA_STORAGE__PATH` overrides it; a relative path is resolved from the current working directory, and `.env` is also read from there. The engine, Alembic and `db check` all use `get_settings().storage.resolved_path`.
+## Что не реализовано
+
+Хуки и плагин Claude Code, wake-up, ACK/retry доставки писем, очередь событий в БД. См. `roadmap.md`.

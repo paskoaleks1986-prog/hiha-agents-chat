@@ -1,5 +1,6 @@
 # запуск: hiha_agent_chat server start
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 from starlette.middleware.sessions import SessionMiddleware
@@ -7,13 +8,26 @@ from starlette.middleware.sessions import SessionMiddleware
 from hiha_agent_chat import __version__, monitor
 from hiha_agent_chat.config import get_settings
 from hiha_agent_chat.db.init import init_db
-from hiha_agent_chat.transports.http import registry
+from hiha_agent_chat.errors import log
+from hiha_agent_chat.transports.http import errors, messages, registry
+from hiha_agent_chat.workers import session_scheduler
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    init_db()  # папка + миграции до head; на готовой БД ничего не меняет
-    yield
+    try:
+        init_db()  # папка + миграции до head; на готовой БД ничего не меняет
+    except Exception:
+        log.critical("Cannot initialise the database at %s", get_settings().storage.resolved_path)
+        raise  # без БД сервер не должен подниматься
+    interval = get_settings().registry.expire_check_seconds
+    scheduler = asyncio.create_task(session_scheduler.run(interval))
+    try:
+        yield
+    finally:
+        scheduler.cancel()
+        with suppress(asyncio.CancelledError):
+            await scheduler
 
 
 app = FastAPI(
@@ -26,7 +40,8 @@ app = FastAPI(
 app.add_middleware(SessionMiddleware, secret_key=get_settings().secret_key.get_secret_value())
 app.include_router(monitor.router)
 app.include_router(registry.router)
-registry.add_error_handlers(app)
+app.include_router(messages.router)
+errors.install(app)
 
 
 @app.get("/health", tags=["system"])

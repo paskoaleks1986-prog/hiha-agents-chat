@@ -1,10 +1,17 @@
 """HTTP API /api/v1. Роуты только переводят HTTP в вызовы core.registry и обратно."""
 
-from fastapi import APIRouter, FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Response
 
 from hiha_agent_chat.core import registry
-from hiha_agent_chat.schemas.registry import AgentIn, AgentRead, SessionIn, SessionRead
+from hiha_agent_chat.schemas.registry import (
+    AgentIn,
+    AgentRead,
+    CallbackIn,
+    SessionIn,
+    SessionRead,
+    SessionStarted,
+)
+from hiha_agent_chat.transports.http.params import Authed, Id
 
 router = APIRouter(prefix="/api/v1", tags=["registry"])
 
@@ -12,8 +19,11 @@ router = APIRouter(prefix="/api/v1", tags=["registry"])
 
 
 @router.post("/agents", response_model=AgentRead, status_code=201)
-def create_agent(data: AgentIn):
-    return registry.register_agent(data)
+def create_agent(data: AgentIn, response: Response):
+    """201 — агент создан, 200 — существующий обновлён."""
+    agent, created = registry.register_agent(data)
+    response.status_code = 201 if created else 200
+    return agent
 
 
 @router.get("/agents", response_model=list[AgentRead])
@@ -26,8 +36,9 @@ def get_agent(agent_id: str):
     return registry.get_agent(agent_id)
 
 
-@router.post("/sessions", response_model=SessionRead, status_code=201)
+@router.post("/sessions", response_model=SessionStarted, status_code=201)
 def create_session(data: SessionIn):
+    """Регистрация сессии. В ответе `token`: он нужен для всех действий от имени сессии."""
     return registry.register_session(data)
 
 
@@ -39,27 +50,27 @@ def list_sessions(agent_id: str | None = None, online: bool = False):
 
 
 @router.get("/sessions/{session_id}", response_model=SessionRead)
-def get_session(session_id: int):
+def get_session(session_id: Id):
     return registry.get_session(session_id)
 
 
-@router.post("/sessions/{session_id}/heartbeat", response_model=SessionRead)
-def heartbeat(session_id: int):
+@router.post("/sessions/{session_id}/heartbeat", response_model=SessionRead, dependencies=[Authed])
+def heartbeat(session_id: Id):
     return registry.heartbeat(session_id)
 
 
-@router.delete("/sessions/{session_id}", response_model=SessionRead)
-def delete_session(session_id: int):
+@router.put("/sessions/{session_id}/callback", response_model=SessionRead, dependencies=[Authed])
+def set_callback(session_id: Id, data: CallbackIn):
+    """Куда стучать о новых письмах (только адрес на этой машине). Без callback — только опрос."""
+    return registry.set_callback(session_id, data.url)
+
+
+@router.delete("/sessions/{session_id}/callback", response_model=SessionRead, dependencies=[Authed])
+def remove_callback(session_id: Id):
+    return registry.set_callback(session_id, None)
+
+
+@router.delete("/sessions/{session_id}", response_model=SessionRead, dependencies=[Authed])
+def delete_session(session_id: Id):
     """Graceful offline. Запись остаётся в истории, в ответе — сессия со статусом offline."""
     return registry.unregister_session(session_id)
-
-
-def add_error_handlers(app: FastAPI) -> None:
-    def handler(code: int):
-        def _handle(request: Request, exc: registry.RegistryError):
-            return JSONResponse({"detail": str(exc)}, status_code=code)
-
-        return _handle
-
-    app.add_exception_handler(registry.NotFound, handler(404))
-    app.add_exception_handler(registry.SessionExpired, handler(409))

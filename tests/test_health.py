@@ -17,9 +17,6 @@ def test_startup_creates_empty_db() -> None:
 
     with TestClient(app) as c:  # with запускает lifespan
         assert check_db()["missing_tables"] == []
-        assert (
-            c.post("/api/v1/agents", json={"id": "dev", "role": "r", "cwd": "/p"}).status_code
-            == 201
-        )
+        assert c.post("/api/v1/agents", json={"id": "dev", "role": "r"}).status_code == 201
         assert c.post("/api/v1/sessions", json={"agent_id": "dev"}).status_code == 201
     drop_db()

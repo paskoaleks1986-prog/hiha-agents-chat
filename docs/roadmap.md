@@ -1,34 +1,17 @@
 # Roadmap
 
-The roadmap is deliberately incremental. It does not imply that every possible feature will be built.
+Сделано (Sprint 1–2): токены сессий, MCP-транспорт (инструменты и канал), колбэки с повторами и long-poll, фоновое закрытие просроченных сессий, основа, БД и миграции, реестр агентов и сессий, письма и темы, очередь `inbox` с приоритетом и закреплением, HTTP API v1, CLI, веб-монитор, оценка токенов, ошибки и логи.
 
-1. Foundation: package, config, CLI, health endpoint. **Done.**
-2. Domain and SQLite storage: agents, sessions, messages, recipients. **Done** (per-recipient `Delivery` with ACK state is stage 5).
-3. Registry: register, heartbeat, unregister, lease expiry. **Done** (HTTP + CLI; expiry is manual, no worker yet).
-4. Messaging: send, inbox retrieval, direct and group routing.
-5. Delivery: claim, ACK/NACK, retry, expiry and dead-letter state.
-6. MCP transport and Claude Code integration.
-7. Wake-up manager and runtime-specific wake-up adapter.
-8. Minimal diagnostics and documentation.
+## Дальше
 
-Deferred unless justified: dashboard, distributed deployment, Celery, Redis, RabbitMQ, Kafka, advanced scheduling and workflow orchestration.
+1. **Хуки и плагин Claude Code** (`integrations/claude-code`): автозапуск роли, проверка inbox при старте. Сверить с актуальной документацией Claude Code.
+2. **Wake-up** — запрос runtime-адаптеру проверить inbox; схлопывание повторных запросов.
+3. **Стартовый контекст сессии** — темы роли и незавершённые обсуждения (варианты A/B), при необходимости `previous_session_id`.
+4. **Надёжные уведомления** — очередь событий в БД, если колбэков и long-poll окажется мало.
+5. **Эксплуатация** — CI, диагностика, ротация и отзыв токенов, документация для установки у других.
 
-## Settings
+Отложено без реальной потребности: распределённый запуск, Redis/Celery/Kafka, workflow-движок.
 
-Implemented: `registry.heartbeat_interval_seconds` (30), `registry.session_lease_seconds` (120) — `HIHA_REGISTRY__...`.
+## Настройки
 
-## Planned settings (not implemented yet)
-
-Target values carried over from the removed `config.yaml`. Add each one to `AppSettings` (env: `HIHA_<GROUP>__<NAME>`) only when the feature using it is implemented.
-
-| Group | Setting | Target default |
-|---|---|---|
-| agents | offline_message_retention_seconds | 604800 (7 days) |
-| messaging | default_delivery_mode | direct |
-| messaging | ack_timeout_seconds | 60 |
-| messaging | max_retries | 5 |
-| messaging | retry.strategy / initial_delay_seconds / max_delay_seconds | exponential / 2 / 120 |
-| routing | group_mode | fanout |
-| routing | pool_mode | round_robin |
-| wakeup | enabled / default_delay_seconds / coalesce | true / 60 / true |
-| logging | level / format | INFO / console |
+Реализованы (`HIHA_<ГРУППА>__<ИМЯ>`): `server.host/port`, `storage.backend/path/wal`, `registry.heartbeat_interval_seconds` (60), `registry.session_lease_seconds` (600), `registry.claim_hold_seconds` (3600), `registry.expire_check_seconds` (15), `registry.callback_delay_seconds` (5), `registry.callback_retries` (3), `registry.callback_retry_seconds` (10), `server.require_token` (true), `secret_key`. Остальные добавляются вместе с функцией, которой они нужны (ack_timeout, retry, wake-up).

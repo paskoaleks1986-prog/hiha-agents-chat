@@ -1,64 +1,72 @@
 """Контракты реестра агентов и сессий."""
 
 from datetime import UTC, datetime
-from typing import Annotated
+from urllib.parse import urlsplit
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, computed_field, field_validator
+from pydantic import BaseModel, Field, computed_field, field_validator
 
-from hiha_agent_chat.clock import as_utc
 from hiha_agent_chat.models.enums import SessionStatus
+from hiha_agent_chat.schemas.base import ReadModel, UtcDatetime
 
-# в БД лежит naive UTC; в ответах API время всегда с tzinfo=UTC
-UtcDatetime = Annotated[datetime, AfterValidator(as_utc)]
+# колбэки шлём только на эту машину: брокер не должен ходить по произвольным адресам
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
 class AgentIn(BaseModel):
-    id: str
-    role: str
+    id: str = Field(min_length=1, max_length=64)
+    role: str = Field(min_length=1, max_length=128)
     soul: str | None = None
-    cwd: str
 
 
 class SessionIn(BaseModel):
-    agent_id: str
+    agent_id: str = Field(min_length=1, max_length=64)
     runtime_session_id: str | None = None  # id сессии во внешнем runtime (Claude Code и т.п.)
-    pid: int | None = None
+    cwd: str | None = Field(default=None, max_length=4096)
+    pid: int | None = Field(default=None, ge=1)
 
 
-class _Out(BaseModel):
-    model_config = ConfigDict(from_attributes=True, frozen=True)
+class CallbackIn(BaseModel):
+    """Адрес для уведомлений о новых письмах. Только http(s) на этой машине."""
+
+    url: str = Field(max_length=2048)
+
+    @field_validator("url")
+    @classmethod
+    def _local_http(cls, value: str) -> str:
+        parts = urlsplit(value)
+        if parts.scheme not in ("http", "https") or parts.hostname not in LOCAL_HOSTS:
+            raise ValueError("callback url must be http(s) on 127.0.0.1, localhost or ::1")
+        return value
 
 
-class AgentRead(_Out):
+class AgentRead(ReadModel):
     id: str
     role: str
     soul: str | None
-    cwd: str
 
 
-class SessionRead(_Out):
-    """status — эффективный: online только если lease не истёк (в БД до expire_sessions
-    может лежать online). online — то же самое булевым флагом."""
+class SessionRead(ReadModel):
+    """status вычисляется, в БД его нет: online, пока сессия не закрыта (ended_at) и lease не истёк."""
 
     id: int
     agent_id: str
     runtime_session_id: str | None
+    cwd: str | None
+    callback_url: str | None
     pid: int | None
     started_at: UtcDatetime
     last_activity_at: UtcDatetime
     lease_expires_at: UtcDatetime
     ended_at: UtcDatetime | None
-    status: str  # последним: валидатору нужен lease_expires_at
-
-    @field_validator("status")
-    @classmethod
-    def _effective_status(cls, value: str, info) -> str:
-        lease = info.data.get("lease_expires_at")
-        if value == SessionStatus.ONLINE and lease is not None and lease <= datetime.now(UTC):
-            return SessionStatus.OFFLINE
-        return value
 
     @computed_field
     @property
-    def online(self) -> bool:
-        return self.status == SessionStatus.ONLINE
+    def status(self) -> str:
+        alive = self.ended_at is None and self.lease_expires_at > datetime.now(UTC)
+        return SessionStatus.ONLINE if alive else SessionStatus.OFFLINE
+
+
+class SessionStarted(SessionRead):
+    """Ответ на регистрацию сессии: токен показывается один раз, в БД лежит только его хеш."""
+
+    token: str

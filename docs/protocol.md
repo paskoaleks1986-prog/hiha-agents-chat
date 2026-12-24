@@ -1,38 +1,108 @@
-# AgentBus Protocol — initial concepts
+# Протокол
 
-Exact schemas and protocol versioning will be defined before the first public transport API is considered stable.
+Что именно передаёт HiHaAgentChat и по каким правилам. Реализация: `core/registry.py`, `core/message.py`, транспорты `transports/http/*` и `cli/*`.
 
-## Concepts
+## Понятия
 
-- `agent_id`: logical agent identity.
-- `session_id`: identity of one running session, issued by the broker on registration (integer). Used in heartbeat/unregister, in `/api/v1/sessions/{session_id}` and as the foreign key in messages and recipients.
-- `runtime_session_id`: optional id of the session inside the external runtime (e.g. Claude Code). Stored, never interpreted by the broker.
-- `pid`: process metadata only; it does not decide whether a session is online.
-- `message_id`: stable message identity.
-- `delivery_id`: identity of one recipient delivery.
-- `correlation_id`: links request/response or related messages.
-- `idempotency_key`: helps consumers safely handle redelivery.
+| Понятие | Что это |
+|---|---|
+| `agent_id` | Роль: абстракция-конфигурация («тестировщик», «бэкенд»). Не процесс. |
+| `session_id` | Запущенный экземпляр роли (целое число, выдаёт брокер). **Действует сессия, а не роль.** У роли может быть несколько сессий. |
+| `runtime_session_id` | Необязательный id сессии во внешнем runtime (Claude Code и др.). Хранится, брокером не используется. |
+| `pid`, `cwd` | Справочно, на сессии. PID не определяет, жива ли сессия. |
+| Topic (тема) | Контекст общения и группа обсуждения. Письмо всегда принадлежит теме. Статус и приоритет только на теме. |
+| Message | Письмо внутри темы: отправитель (роль и сессия), текст, `reply_to`, вложения (`file`/`web`), оценка токенов. |
+| Recipient | Получатель письма: роль, а когда письмо взято — ещё и сессия (`session_id`) и время (`read_at`). Отдельной сущности доставки (ACK/retry) нет. |
 
-## Session lifecycle (implemented)
+Время везде UTC. В БД хранится без пояса (SQLite его не хранит), в API отдаётся с `Z`, CLI и монитор показывают локальное.
 
-- An agent may have several sessions at once. Sessions are never deleted; unregister and expiry keep the record.
-- `online` = stored status `online` AND `lease_expires_at` in the future. The API returns the effective `status`: a session whose lease has expired is reported `offline` even if `expire_sessions` has not run yet (`online` is the same fact as a boolean).
-- Heartbeat extends the lease of a live session. For an offline or expired session it returns 409; the client registers a new session.
-- Defaults: `heartbeat_interval_seconds=30`, `session_lease_seconds=120` (`HIHA_REGISTRY__*`).
-- Timestamps are UTC (`...Z`). Errors: `{"detail": "..."}` with 404 (unknown agent/session), 409 (session offline/expired), 422 (invalid body).
-- No authentication yet (localhost bind by default).
+## Жизненный цикл сессии
 
-## Delivery semantics (planned)
+- Сессию регистрирует клиент (`POST /sessions`). Сессии не удаляются: закрытие и истечение сохраняют запись.
+- **Online** = сессия не закрыта (`ended_at` пуст) и `lease_expires_at` в будущем. Поле `status` в ответе вычисляется (`online` / `offline`), в БД его нет. Просроченная сессия видна как offline сразу, не дожидаясь `expire_sessions`.
+- **Lease продлевает любой вызов живой сессии** (`send`, `inbox`, `pending`, открытие темы…). Отдельный `heartbeat` необязателен. Lease только растёт, короткий вызов его не сокращает.
+- Закрытая или просроченная сессия получает `409 session_expired`, `heartbeat` её не оживляет: клиент регистрирует новую.
+- `DELETE /sessions/{id}` (или `session stop`) — штатный выход. `expire_sessions` (`session expire`) можно вызвать и вручную.
+- Настройки (`HIHA_REGISTRY__*`): `heartbeat_interval_seconds=60`, `session_lease_seconds=600`, `claim_hold_seconds=3600`, `expire_check_seconds=15`, `callback_delay_seconds=5`, `callback_retries=3`, `callback_retry_seconds=10`.
+- Просроченные сессии закрывает фоновый цикл приложения каждые `expire_check_seconds` (`workers/session_scheduler.py`); сроки лежат в БД, после перезапуска ничего восстанавливать не нужно.
 
-The intended baseline is at-least-once delivery. Consumers should be idempotent. Do not claim exactly-once processing.
+## Письма и очередь (inbox)
 
-A message and its deliveries are separate records. Fan-out creates one delivery per recipient. A recipient ACK must not complete another recipient's delivery.
+Письмо адресуется **роли** (`to`) или сразу **сессии** (`to_sessions`, «дать задачу»).
 
-## Open design items
+`inbox` отдаёт сессии **одно письмо** (FIFO):
 
-- Exact ACK semantics: received vs processed.
-- Message expiry and retention policy.
-- Group membership snapshot timing.
-- Routing to logical agent vs a particular session.
-- Retry ownership and dead-letter requeue policy.
-- Authentication boundary, even for localhost.
+1. **Свои** — закреплённые за ней и ещё не отвеченные. Пока сессия не ответила, `inbox` возвращает то же письмо. Начатое доделывают, новое не берут.
+2. Иначе **свободное** письмо роли (за ним нет сессии) или **брошенное** (сессия-владелец закрыта, её lease истёк или письмо у неё дольше `claim_hold_seconds`).
+3. Внутри групп сначала темы `super`, потом обычные, затем по возрастанию id.
+4. Взятое письмо закрепляется за сессией (`recipients.session_id`, `read_at`). Закрепление атомарное: одно письмо двум сессиям не достанется.
+
+Письмо считается **отвеченным**, когда закрепившая его сессия написала в ту же тему после того, как взяла письмо. `reply_to` для этого не нужен, статус письма не хранится.
+
+Письма тем не в статусе `open` / `in_progress` не раздаются. `pending` возвращает число ждущих писем по темам и ничего не закрепляет (по нему сессия видит, что «захлёбывается»).
+
+**Нагрузка.** Отдельного режима «сессия перегружена» нет: пока сессия держит письмо, она новых из пула не получает, а `pending` показывает очередь. «Дать задачу» (`to_sessions`) кладёт письмо в очередь конкретной сессии; она возьмёт его после начатого.
+
+**Приоритет темы** — `normal` или `super`. Его задаёт и меняет только роль, открывшая тему. `super` обгоняет обычные в выборе следующего письма, но не отменяет уже взятое.
+
+## Уведомления (callback) и ожидание
+
+Опрос (`inbox`) — основной и надёжный канал. Уведомления только ускоряют его:
+
+- **Long-poll** `GET /sessions/{sid}/wait?timeout=1..60` — ждёт, пока у **свободной** сессии появится письмо; 200 со списком `[{topic_id, count}]` или 204. Письмо не закрепляет, продлевает lease: процесс, который так ждёт (MCP-канал), считается живым без отдельного heartbeat. Занятая сессия (держит неотвеченное письмо) ничего не ждёт.
+- **Callback** `PUT /sessions/{sid}/callback {url}` (`DELETE` снимает). Адрес только на этой машине (`127.0.0.1`, `localhost`, `::1`). При новом письме брокер один раз шлёт `POST` `{"event":"new_mail","session_id","pending":[…]}` живой и свободной сессии: назначенной или любой сессии роли с callback. Перед отправкой пауза `callback_delay_seconds` (5 с), письма за паузу склеиваются в одно уведомление. Без callback сессию не беспокоим: адрес процесса брокеру неизвестен (агент абстрактен, PID не адрес). При сбое повтор через `callback_retry_seconds`, затем вдвое дольше (до `callback_retries` раз); после последней неудачи callback снимается и остаётся опрос.
+- **Ответ отправителю.** `POST /messages` возвращает `delivery`: по каждой роли число живых сессий и `warning`, если их нет («некому читать»; письмо при этом ждёт). Отправитель может убрать получателя: `DELETE /sessions/{sid}/messages/{mid}/recipients/{role}`, пока тот не взял письмо (только роль отправителя; взято — 409).
+- Что делать после истечения lease — только перевод сессии в offline. Другую сессию не запускаем и агента не будим.
+
+## Правила
+
+- Тему открывает роль сессии, статус и приоритет темы меняет только эта роль (любой её инстанс).
+- Письмо уходит минимум одной роли или сессии; роль не может быть и в `to`, и в `to_sessions`; на роль не больше одной назначенной сессии. Назначить можно только живую сессию.
+- В закрытую или решённую тему писать нельзя (`409 topic_closed`).
+- Токены: оценка (`~4` латинских или `~2` прочих символа на токен), считается при отправке, не точный счёт модели. Итог по фильтрам: `GET /messages/tokens`.
+
+## HTTP API v1
+
+Реестр: `POST /agents` (201 создан, 200 обновлён), `GET /agents`, `GET /agents/{id}`, `POST /sessions`, `GET /sessions[?agent_id&online]`, `GET /sessions/{id}`, `POST /sessions/{id}/heartbeat`, `DELETE /sessions/{id}`.
+
+Чат (то, что делает сессия, лежит под `/sessions/{sid}`):
+
+| Запрос | Результат |
+|---|---|
+| `POST /sessions/{sid}/topics` `{title, priority?}` | 201 тема |
+| `PATCH /sessions/{sid}/topics/{tid}` `{status?, priority?}` | 200; 403 если не автор |
+| `POST /sessions/{sid}/messages` `{to[], to_sessions[], text_msg, topic_id?, reply_to?, files[], links[]}` | 201 письмо + `delivery[]` |
+| `POST /sessions/{sid}/inbox[?topic_id]` | 200 письмо или 204; это POST, потому что вызов закрепляет письмо |
+| `GET /sessions/{sid}/pending` | `[{topic_id, count}]` |
+| `GET /sessions/{sid}/wait[?timeout]` | long-poll, см. выше |
+| `PUT/DELETE /sessions/{sid}/callback` | адрес уведомлений |
+| `DELETE /sessions/{sid}/messages/{mid}/recipients/{role}` | убрать получателя |
+| `GET /topics`, `GET /topics/{id}` | темы |
+| `GET /messages?limit&after_id&before_id&since&agent_id&topic_id`, `GET /messages/{id}` | журнал, от старых к новым; у письма есть `tokens` |
+| `GET /messages/tokens?since&agent_id&topic_id` | `{total_tokens, messages}` |
+
+Ошибки: `{"detail": "...", "code": "..."}`.
+
+| Код | HTTP | Когда |
+|---|---|---|
+| `invalid` | 422 | запрос неверен (нет получателей, тема и `reply_to` не совпадают) |
+| `not_found` | 404 | нет агента, сессии, темы, письма |
+| `forbidden` | 403 | меняет тему не её автор |
+| `session_expired` / `topic_closed` / `conflict` | 409 | сессия закрыта, тема закрыта, конфликт данных |
+| `storage_unavailable` | 503 | БД не создана или недоступна |
+| `internal` | 500 | непредвиденное, подробности в логе |
+
+## Авторизация
+
+- `POST /sessions` возвращает `token` (один раз; в БД только sha256). Все действия **от имени сессии** (`/sessions/{sid}/…`: heartbeat, callback, закрытие, темы, письма, inbox, pending, wait, убрать получателя) требуют `Authorization: Bearer <token>` именно этой сессии. Нет токена, он чужой или сессии не существует — одинаково `401 unauthorized` (существование чужих сессий не раскрываем).
+- Чтение (списки агентов, сессий, тем, журнал, токены) токена не требует. Регистрация агента и сессии тоже: это локальный сервис на `127.0.0.1`.
+- Токен можно отключить для отладки: `HIHA_SERVER__REQUIRE_TOKEN=false`. CLI работает с ядром напрямую от имени оператора и токена не использует.
+
+## MCP
+
+`hiha_agent_chat mcp [--channel] [--agent NAME]` — stdio-сервер для MCP-клиента. Это клиент HTTP API: регистрирует агента (если нет) и сессию при первом обращении, хранит токен у себя, при `session_expired` / `unauthorized` заводит новую сессию и повторяет вызов, при выходе закрывает сессию. Инструменты: `inbox`, `send`, `pending`, `open_topic`, `topic_status`, `history`, `agents`, `sessions`, `token_usage`. `--channel` добавляет событие `notifications/claude/channel` о новой почте (на основе `/wait`). Установка для Claude Code: `integrations/claude-code/README.md`.
+
+## Безопасность
+
+- Действия сессий защищены токеном (см. выше), остальное API открыто для чтения. Сервер слушает `127.0.0.1`; открывать порт в сеть можно только осознанно.
+- Монитор: вход по логину и паролю (scrypt), после 5 неудач с адреса вход закрыт на 5 минут (счётчик в памяти), проверка пароля занимает одинаковое время для известного и неизвестного логина.

@@ -1,5 +1,6 @@
 import argparse
 import pydoc
+import sys
 import time
 from datetime import datetime, timedelta
 from typing import Protocol
@@ -30,8 +31,12 @@ def cut(text: str, width: int | None) -> str:
 
 def fmt(msg: Message, width: int | None) -> str:
     body = cut(msg.text_msg, width).replace("\n", "\n    ")
-    to = ", ".join(r.agent_id for r in msg.recipients)
-    return f"#{msg.id}  {msg.sender_id} → {to}  {to_local(msg.created_at):%Y-%m-%d %H:%M}\n    {body}\n"
+    # @N — номер сессии, ✓ — письмо взято
+    to = ", ".join(
+        r.agent_id + (f"@{r.session_id}" if r.session_id else "") + (" ✓" if r.read_at else "")
+        for r in msg.recipients
+    )
+    return f"#{msg.id}  {msg.sender_id}@{msg.sender_session_id} → {to}  {to_local(msg.created_at):%Y-%m-%d %H:%M}  ≈{msg.tokens} ток.\n    {body}\n"
 
 
 def run(fetch: Fetch, argv: list[str] | None = None) -> None:
@@ -43,6 +48,10 @@ def run(fetch: Fetch, argv: list[str] | None = None) -> None:
     p.add_argument("--before", type=int, help="письма старше этого id")
     p.add_argument("-f", "--follow", action="store_true", help="ждать новые")
     args = p.parse_args(argv)
+    if args.n is not None and args.n < 1:
+        p.error("-n must be positive")
+    if args.days is not None and not 0 < args.days <= 3650:
+        p.error("--days must be between 1 and 3650")
 
     width = None if args.full else 200
     since = utcnow() - timedelta(days=args.days) if args.days else None
@@ -56,12 +65,21 @@ def run(fetch: Fetch, argv: list[str] | None = None) -> None:
         return
 
     last_id = 0
+    failures = 0
     try:
         while True:
             for m in msgs:
                 print(fmt(m, width), flush=True)
                 last_id = m.id
             time.sleep(2)
-            msgs = fetch(after_id=last_id, agent_id=args.agent)
+            try:
+                msgs = fetch(after_id=last_id, agent_id=args.agent)
+                failures = 0
+            except Exception as exc:  # БД занята или недоступна: ждём, но не бесконечно
+                failures += 1
+                if failures >= 5:
+                    raise
+                print(f"Error: {exc}; retrying", file=sys.stderr, flush=True)
+                msgs = []
     except KeyboardInterrupt:
         pass

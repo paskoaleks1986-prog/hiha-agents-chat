@@ -20,9 +20,9 @@ def dispatch(args, rest: list[str]) -> bool:
     """True, если команда была log или user. rest — неразобранные аргументы (для log)."""
     if args.command == "log":
         from hiha_agent_chat.cli import msglog
-        from hiha_agent_chat.storage.repositories import chat
+        from hiha_agent_chat.core import message
 
-        msglog.run(chat.fetch, rest)
+        msglog.run(message.history, rest)
         return True
 
     if args.command == "user":
