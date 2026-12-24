@@ -151,10 +151,11 @@ def test_wait_returns_what_the_channel_announces(agents) -> None:
     assert tester.wait(timeout=1) is None
     agents("dev")
     server_mcp.send(to=["tester"], text="ждёт", topic="t")
-    assert tester.wait(timeout=5) == [{"topic_id": 1, "count": 1, "full": False}]
+    assert tester.wait(timeout=5) == [
+        {"topic_id": 1, "count": 1, "last_message_id": 1, "full": False}
+    ]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="D1")
 def test_a_new_letter_behind_the_same_count_is_announced(agents, monkeypatch, capsys) -> None:
     """D1: сессия держит письмо 1, приходит письмо 2 в ту же тему, сессия отвечает на первое.
 
