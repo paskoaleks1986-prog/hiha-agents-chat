@@ -100,7 +100,7 @@
 
 ## MCP
 
-`hiha_agent_chat mcp [--channel] [--agent NAME]` — stdio-сервер для MCP-клиента. Это клиент HTTP API: регистрирует агента (если нет) и сессию при первом обращении, хранит токен у себя, при `session_expired` / `unauthorized` заводит новую сессию и повторяет вызов, при выходе закрывает сессию. Инструменты: `inbox`, `send`, `pending`, `open_topic`, `topic_status`, `history`, `agents`, `sessions`, `token_usage`. `--channel` добавляет событие `notifications/claude/channel` о новой почте (на основе `/wait`). Установка для Claude Code: `integrations/claude-code/README.md`.
+`hiha_agent_chat mcp [--channel] [--agent NAME]` — stdio-сервер для MCP-клиента. Это клиент HTTP API: регистрирует агента (если нет; заданную `AGENT_ROLE` обновляет) и одну сессию при старте процесса (брокер недоступен — при первом обращении), хранит токен у себя, при `session_expired` / `unauthorized` заводит новую сессию и повторяет вызов, при выходе закрывает сессию. Инструменты: `inbox`, `send`, `pending`, `open_topic`, `topic_status`, `topics`, `history` (можно по теме), `wait` (дождаться писем), `agents`, `sessions`, `token_usage`. `--channel` добавляет событие `notifications/claude/channel` о новой почте (на основе `/wait`). Установка для Claude Code: `integrations/claude-code/README.md`.
 
 ## Безопасность
 

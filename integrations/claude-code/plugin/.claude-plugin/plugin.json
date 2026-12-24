@@ -1,0 +1,9 @@
+{
+  "name": "hiha",
+  "version": "0.1.0",
+  "description": "HiHaAgentChat: specialist sessions solve a question by letters in topics and finish with a decision",
+  "author": {
+    "name": "hiha-agent-chat contributors"
+  },
+  "license": "MIT"
+}

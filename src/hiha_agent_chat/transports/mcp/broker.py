@@ -1,12 +1,16 @@
 """Клиент брокера для MCP-процесса: HTTP API v1 с токеном сессии.
 
 MCP-сервер не ходит в БД напрямую, он такой же клиент API, как любой другой runtime.
-Сессия регистрируется лениво, при первом обращении, и перерегистрируется, если брокер
-считает её закрытой (lease истёк, пока Claude молчал): письма старой сессии вернутся в очередь.
+Одна сессия на MCP-процесс: регистрируется при старте (если брокер недоступен — при первом
+обращении) и перерегистрируется, если брокер считает её закрытой (lease истёк, пока Claude
+молчал): письма старой сессии вернутся в очередь. Инструменты и канал работают из разных
+потоков, поэтому регистрация и закрытие идут под блокировкой.
 """
 
 import logging
 import os
+import sys
+import threading
 from typing import Any
 
 import httpx
@@ -38,12 +42,15 @@ class Broker:
     ):
         self.agent = agent
         self.role = role or agent
+        self.role_given = bool(role)  # заданную роль обновляем и у существующего агента
         self.runtime_session_id = runtime_session_id
         self.cwd = cwd or os.getcwd()
         self.base_url = os.environ.get("HIHA_BROKER_URL") or self._default_url()
         self.client = client or httpx.Client(base_url=self.base_url, timeout=5)
         self.session_id: int | None = None
         self.token: str | None = None
+        self._lock = threading.RLock()
+        self._closed = False  # после close() новую сессию не заводим
 
     @staticmethod
     def _default_url() -> str:
@@ -52,12 +59,15 @@ class Broker:
 
     # --- запросы ---
 
-    def _send(self, method: str, path: str, *, auth: bool, **kwargs: Any) -> httpx.Response:
-        headers = {"Authorization": f"Bearer {self.token}"} if auth else {}
+    def _send(
+        self, method: str, path: str, *, creds: tuple[int, str] | None = None, **kwargs: Any
+    ) -> httpx.Response:
+        headers = {}
+        if creds is not None:
+            path = path.replace("{sid}", str(creds[0]))
+            headers["Authorization"] = f"Bearer {creds[1]}"
         try:
-            return self.client.request(
-                method, API + path.replace("{sid}", str(self.session_id)), headers=headers, **kwargs
-            )
+            return self.client.request(method, API + path, headers=headers, **kwargs)
         except httpx.TransportError:
             raise BrokerError(
                 f"Broker is not reachable at {self.base_url}; is `hiha_agent_chat server start` running?",
@@ -66,14 +76,13 @@ class Broker:
 
     def _call(self, method: str, path: str, *, session: bool = False, **kwargs: Any) -> Any:
         """session=True: действие от имени сессии, `{sid}` в пути подставляется."""
-        if session and self.session_id is None:
-            self.connect()
+        creds = self._credentials() if session else None
         if "params" in kwargs:  # None в query httpx отправил бы пустой строкой
             kwargs["params"] = {k: v for k, v in kwargs["params"].items() if v is not None}
-        response = self._send(method, path, auth=session, **kwargs)
-        if session and response.status_code in (401, 409) and self._lost(response):
-            self.connect()  # сессию закрыли: берём новую и повторяем один раз
-            response = self._send(method, path, auth=True, **kwargs)
+        response = self._send(method, path, creds=creds, **kwargs)
+        if creds and response.status_code in (401, 409) and self._lost(response):
+            # сессию закрыли: берём новую и повторяем один раз
+            response = self._send(method, path, creds=self._credentials(lost=creds[0]), **kwargs)
         if response.status_code >= 400:
             body = self._json(response)
             raise BrokerError(
@@ -94,9 +103,21 @@ class Broker:
 
     # --- сессия ---
 
-    def connect(self) -> None:
+    def _credentials(self, lost: int | None = None) -> tuple[int, str]:
+        """(id, токен) своей сессии; нет сессии или она равна `lost` — регистрируем новую.
+
+        Если другой поток уже заменил потерянную сессию, берём его замену, а не заводим ещё одну.
+        """
+        with self._lock:
+            if self._closed:
+                raise BrokerError("MCP process is shutting down", "closed")
+            if self.session_id is None or self.session_id == lost:
+                self._register()
+            return self.session_id, self.token
+
+    def _register(self) -> None:
         """Агент (если его нет) и новая сессия; токен хранится только здесь."""
-        if self._send("GET", f"/agents/{self.agent}", auth=False).status_code == 404:
+        if self.role_given or self._send("GET", f"/agents/{self.agent}").status_code == 404:
             self._call("POST", "/agents", json={"id": self.agent, "role": self.role})
         started = self._call(
             "POST",
@@ -110,15 +131,31 @@ class Broker:
         )
         self.session_id, self.token = started["id"], started["token"]
 
+    def connect(self) -> None:
+        """Регистрирует сессию, если её ещё нет. Повторный вызов ничего не делает."""
+        self._credentials()
+
+    def start(self) -> None:
+        """Регистрация при старте процесса: агент сразу виден и ему можно дать задачу.
+
+        Брокер недоступен — не мешаем запуску, зарегистрируемся при первом обращении.
+        """
+        try:
+            self.connect()
+        except BrokerError as exc:  # stdout занят протоколом, пишем в stderr
+            print(f"hiha-agent-chat: {exc}", file=sys.stderr, flush=True)
+
     def close(self) -> None:
         """Штатный выход: сессия становится offline, её письма возвращаются в очередь."""
-        if self.session_id is None:
-            return
-        try:
-            self._send("DELETE", "/sessions/{sid}", auth=True)
-        except BrokerError:
-            pass  # брокер недоступен: сессию закроет истечение lease
-        self.session_id = self.token = None
+        with self._lock:
+            self._closed = True
+            if self.session_id is None:
+                return
+            try:
+                self._send("DELETE", "/sessions/{sid}", creds=(self.session_id, self.token))
+            except BrokerError:
+                pass  # брокер недоступен: сессию закроет истечение lease
+            self.session_id = self.token = None
 
     # --- операции ---
 
@@ -131,8 +168,11 @@ class Broker:
     def topics(self) -> list[dict]:
         return self._call("GET", "/topics")
 
-    def history(self, limit: int = 10, agent_id: str | None = None) -> list[dict]:
-        return self._call("GET", "/messages", params={"limit": limit, "agent_id": agent_id})
+    def history(
+        self, limit: int = 10, agent_id: str | None = None, topic_id: int | None = None
+    ) -> list[dict]:
+        params = {"limit": limit, "agent_id": agent_id, "topic_id": topic_id}
+        return self._call("GET", "/messages", params=params)
 
     def tokens(self, topic_id: int | None = None) -> dict:
         return self._call("GET", "/messages/tokens", params={"topic_id": topic_id})

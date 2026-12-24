@@ -1,4 +1,6 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from threading import Barrier
 
 import pytest
 
@@ -175,3 +177,23 @@ def test_assigned_task_returns_to_the_role_if_the_session_leaves(db) -> None:
 
     registry.unregister_session(dev)
     assert message.inbox(other).id == task
+
+
+def test_concurrent_inbox_never_gives_one_message_twice(db) -> None:
+    dev = _session("dev")
+    testers = [_session("tester") for _ in range(6)]
+    topic = message.open_topic(dev, "t")
+    sent = {message.send(dev, ["tester"], f"письмо {n}", topic_id=topic) for n in range(6)}
+    barrier = Barrier(len(testers))
+
+    def take(session_id: int) -> int | None:
+        barrier.wait()
+        got = chat.inbox(session_id)
+        return got and got.id
+
+    with ThreadPoolExecutor(max_workers=len(testers)) as pool:
+        taken = [m for m in pool.map(take, testers) if m is not None]
+    assert len(taken) == len(set(taken)) and set(taken) <= sent
+    for session_id in testers:  # проигравшие гонку добирают остаток
+        chat.inbox(session_id)
+    assert {chat.inbox(s).id for s in testers} == sent

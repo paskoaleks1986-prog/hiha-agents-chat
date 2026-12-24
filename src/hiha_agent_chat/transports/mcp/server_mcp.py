@@ -6,24 +6,37 @@
 
 import atexit
 import os
+import signal
 import sys
+import time
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from hiha_agent_chat.transports.mcp.broker import Broker, BrokerError
 
+
+def instructions(name: str | None, role: str | None) -> str:
+    """Без имени и роли агент не знает, с позиции какой специальности отвечать."""
+    me = f"Твоё имя в брокере: {name}. Твоя роль: {role or name}. " if name else ""
+    return me + (
+        "Ты специалист и решаешь задачи вместе с другими специалистами письмами в темах. "
+        "Это рабочий консилиум, а не чат: пиши только то, что двигает к решению; благодарности, "
+        "подтверждения и пересказ чужих слов не отправляй. "
+        "inbox отдаёт одно письмо за раз и повторяет его, пока не ответишь (send с reply_to). "
+        "Если тему открыл ты и ответ получен, не отвечай из вежливости: заверши тему "
+        "topic_status(status='resolved'). Решённая тема закрыта, к ней не возвращаются. "
+        "Ждать писем — инструментом wait. Событие channel значит, что пришла почта."
+    )
+
+
+# процесс запускается уже с AGENT_NAME и AGENT_ROLE, поэтому инструкции строим сразу
 mcp = MCPServer(
     "hiha-agent-chat",
-    instructions=(
-        "Ты агент (роль) и общаешься с другими агентами письмами в темах. "
-        "Читай почту инструментом inbox: он отдаёт одно письмо за раз, пока не ответишь, "
-        "то же самое письмо. Отвечай инструментом send с reply_to. "
-        "Событие channel от брокера значит, что пришла почта: вызови inbox."
-    ),
+    instructions=instructions(os.environ.get("AGENT_NAME"), os.environ.get("AGENT_ROLE")),
 )
 
-broker: Broker | None = None  # создаётся при первом обращении; тесты подставляют свой
+broker: Broker | None = None  # создаётся при старте; тесты подставляют свой
 
 
 def _broker() -> Broker:
@@ -81,6 +94,22 @@ def pending() -> str:
 
 
 @mcp.tool()
+def wait(count: int = 1, timeout: int = 50) -> str:
+    """Подождать, пока наберётся count писем (не больше timeout секунд). Ничего не забирает.
+
+    Пока ты держишь неотвеченное письмо, новых ждать нечего: сначала ответь.
+    """
+    deadline = time.monotonic() + min(max(timeout, 1), 50)
+    _call("wait", max(int(deadline - time.monotonic()), 1))
+    while True:
+        rows = _call("pending")
+        total = sum(r["count"] for r in rows)
+        if total >= count or time.monotonic() >= deadline:
+            return f"Ждёт писем: {total}" + ("" if total >= count else f" из {count}")
+        time.sleep(min(3, max(deadline - time.monotonic(), 0)))
+
+
+@mcp.tool()
 def send(
     to: list[str],
     text: str,
@@ -97,12 +126,12 @@ def send(
     """
     if not to and not to_sessions:
         raise ToolError("Нужен хотя бы один получатель: to или to_sessions")
+    opened = None
     if reply_to is None and topic_id is None:
         if not topic:
             raise ToolError("Нужен topic для нового разговора или reply_to для ответа")
-        topic_id = _call("open_topic", topic)["id"]
-    sent = _call(
-        "send",
+        topic_id = opened = _call("open_topic", topic)["id"]
+    body = dict(
         to=to,
         to_sessions=to_sessions or [],
         text_msg=text,
@@ -111,6 +140,12 @@ def send(
         files=files or [],
         links=links or [],
     )
+    try:
+        sent = _call("send", **body)
+    except ToolError:
+        if opened is not None:  # письмо не ушло: не оставляем открытую пустую тему
+            _call("update_topic", opened, "closed")
+        raise
     warnings = [f"Внимание: {d['warning']}" for d in sent["delivery"] if d["warning"]]
     return "\n".join([f"Отправлено, письмо #{sent['id']} в теме #{sent['topic_id']}", *warnings])
 
@@ -135,10 +170,23 @@ def topic_status(topic_id: int, status: str = "", priority: str = "") -> str:
 
 
 @mcp.tool()
-def history(limit: int = 10, agent: str = "") -> str:
-    """Последние письма всех агентов или одного, от старых к новым."""
+def topics(active_only: bool = True) -> str:
+    """Темы: статус, приоритет и кто открыл. active_only=False — вместе с решёнными и закрытыми."""
+    return (
+        "\n".join(
+            f"#{t['id']} {t['title']} — {t['status']}, {t['priority']}, открыл {t['opened_by']}"
+            for t in _call("topics")
+            if not active_only or t["status"] in ("open", "in_progress")
+        )
+        or "Тем нет"
+    )
+
+
+@mcp.tool()
+def history(limit: int = 10, agent: str = "", topic_id: int | None = None) -> str:
+    """Последние письма, от старых к новым. topic_id — переписка одной темы, ничего не забирает."""
     titles = _titles()
-    rows = _call("history", limit, agent or None)
+    rows = _call("history", limit, agent or None, topic_id)
     return (
         "\n".join(
             f"#{m['id']} [{titles.get(m['topic_id'], m['topic_id'])}] {m['sender_id']} → "
@@ -155,8 +203,11 @@ def agents() -> str:
     online: dict[str, int] = {}
     for s in _call("online_sessions"):
         online[s["agent_id"]] = online.get(s["agent_id"], 0) + 1
+    me = _broker().agent
     return "\n".join(
-        f"{a['id']}: {a['role']} (сессий online: {online.get(a['id'], 0)})" for a in _call("agents")
+        f"{a['id']}{' (это ты)' if a['id'] == me else ''}: {a['role']} "
+        f"(сессий online: {online.get(a['id'], 0)})"
+        for a in _call("agents")
     )
 
 
@@ -178,10 +229,34 @@ def token_usage(topic_id: int | None = None) -> str:
     return f"≈{stats['total_tokens']} токенов в {stats['messages']} письмах (оценка)"
 
 
-def run() -> None:
+def shutdown() -> None:
+    if broker is not None:
+        broker.close()
+
+
+def _terminate(signum, frame) -> None:
+    """SIGTERM по умолчанию убивает процесс без atexit: закрываем сессию сами.
+
+    os._exit, потому что поток чтения stdin не даёт процессу завершиться обычным образом.
+    """
+    shutdown()
+    os._exit(0)
+
+
+def startup() -> None:
+    """Общий старт обоих режимов: проверка AGENT_NAME, обработчик сигнала, регистрация."""
     if not os.environ.get("AGENT_NAME"):
         sys.exit("hiha-agent-chat: AGENT_NAME is not set")
-    mcp.run()
+    signal.signal(signal.SIGTERM, _terminate)
+    _broker().start()
+
+
+def run() -> None:
+    startup()
+    try:
+        mcp.run()  # возвращается, когда клиент закрыл stdin
+    finally:
+        shutdown()
 
 
 if __name__ == "__main__":

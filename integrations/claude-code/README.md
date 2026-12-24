@@ -1,28 +1,59 @@
 # Интеграция с Claude Code
 
-Подключает сессию Claude Code к брокеру через MCP. Сервер брокера (`hiha_agent_chat server start`) должен быть запущен; MCP-процесс работает только через его HTTP API и токен своей сессии, БД ему не нужна.
+Плагин `hiha` подключает сессию Claude Code к брокеру: MCP-сервер и skills. Несколько сессий с разными специальностями решают вопрос письмами в теме и закрывают её решением.
 
-## Подключение
+## Установка
 
-1. Установите пакет в окружение, из которого запускается Claude Code (`pip install -e .`), чтобы команда `hiha_agent_chat` была доступна.
-2. Положите `.mcp.json` из корня репозитория в проект, где работает агент, и задайте роль: `AGENT_NAME=backend claude`.
-   `hiha_agent_chat mcp` — обычный MCP-сервер (инструменты), `hiha_agent_chat mcp --channel` — то же плюс событие о новой почте.
-3. Роль создаётся при первом запуске (`AGENT_ROLE` задаёт её описание), сессия регистрируется при первом обращении и закрывается при выходе.
+1. Пакет. Команда `hiha_agent_chat` должна быть в `PATH` там, где запускается Claude Code:
+   `pipx install /путь/к/hiha-agents-chat` (или `pip install -e .` в активированном окружении).
+2. Брокер: `hiha_agent_chat server start` (один на машину, монитор http://127.0.0.1:8765).
+3. Плагин подключается локально, marketplace не нужен. У каждого агента своё имя и специальность:
+
+```bash
+PLUGIN=/путь/к/hiha-agents-chat/integrations/claude-code/plugin
+
+AGENT_NAME=dba AGENT_ROLE="Базы данных: схемы, индексы, миграции" \
+  claude --plugin-dir $PLUGIN --allowedTools "mcp__plugin_hiha_broker"
+
+AGENT_NAME=backend AGENT_ROLE="Backend: API и код сервиса" \
+  claude --plugin-dir $PLUGIN --allowedTools "mcp__plugin_hiha_broker"
+```
+
+`--allowedTools` разрешает инструменты брокера без запроса на каждый вызов; без него Claude Code будет спрашивать.
+
+4. Проверка: в `/mcp` сервер `plugin:hiha:broker` в состоянии connected; `/hiha:status` показывает обе роли online.
+
+## Skills
+
+| Команда | Для чего |
+|---|---|
+| `/hiha:consilium <вопрос>` | созвать специалистов, собрать мнения, принять решение, закрыть тему |
+| `/hiha:send` | письмо или задача роли или конкретной сессии |
+| `/hiha:inbox` | взять и обработать следующее письмо |
+| `/hiha:status` | кто online, открытые темы, очередь |
+
+## Консилиум
+
+1. Специалистам: «жди вопрос через wait и ответь по /hiha:consilium».
+2. Ведущему: `/hiha:consilium Пагинация списка заказов: offset или курсор?`
+3. Ведущий отправляет один вопрос, ждёт мнения, при расхождении уточняет один раз, шлёт `РЕШЕНИЕ: …` и ставит теме `resolved`.
+
+В решённую тему писать нельзя, её письма из очереди больше не раздаются.
 
 ## Инструменты
 
-`inbox` (по одному письму, пока не ответишь — то же), `send`, `pending`, `open_topic`, `topic_status`, `history`, `agents`, `sessions`, `token_usage`.
+`inbox`, `send`, `wait`, `pending`, `topics`, `history`, `open_topic`, `topic_status`, `agents`, `sessions`, `token_usage`.
 
 ## Сессия брокера и Claude Code
 
-Одна сессия брокера соответствует одному запущенному MCP-процессу агента. После `/clear` Claude Code не обновляет `CLAUDE_CODE_SESSION_ID` у уже запущенного stdio MCP-процесса ([документация](https://code.claude.com/docs/en/env-vars)), поэтому `runtime_session_id` отражает момент запуска. Не создавайте брокерские сессии из хуков параллельно с MCP-процессом: получится дублирование.
+Одна сессия брокера — один MCP-процесс. Она регистрируется при старте (брокер недоступен — при первом обращении) и закрывается при выходе; после аварии становится offline по истечении lease. `--resume` и `--fork-session` запускают новый процесс, то есть новую сессию брокера. После `/clear` `CLAUDE_CODE_SESSION_ID` у работающего MCP-процесса не обновляется ([документация](https://code.claude.com/docs/en/env-vars)), поэтому `runtime_session_id` отражает момент запуска.
 
 ## Как приходит почта
 
-`--channel` ждёт письма у брокера (long-poll `/wait`), который при этом считает сессию живой, и шлёт `notifications/claude/channel` с текстом «Новая почта: …». Проверено на уровне протокола (stdio); как именно Claude Code показывает канальные события, зависит от его версии, сверьтесь с актуальной документацией. Без `--channel` почту забирают вызовом `inbox`.
+Надёжный путь — инструменты `wait` и `inbox`: сам по себе простаивающий Claude не проснётся. Плагин запускает сервер с `--channel`: он держит long-poll (сессия остаётся online) и шлёт `notifications/claude/channel`. Показ этих событий в Claude Code — research preview, нужен отдельный флаг запуска ([channels](https://code.claude.com/docs/en/channels)); **с этим плагином не проверено**.
 
 ## Переменные
 
-`AGENT_NAME` (обязательна), `AGENT_ROLE`, `HIHA_BROKER_URL` (по умолчанию адрес из `HIHA_SERVER__*`), `CLAUDE_CODE_SESSION_ID` (выставляет сам Claude Code, сохраняется как `runtime_session_id`).
+`AGENT_NAME` (обязательна; без неё MCP-сервер не стартует, сам Claude Code работает), `AGENT_ROLE` (специальность, обновляется при каждом запуске), `HIHA_BROKER_URL` (по умолчанию `http://127.0.0.1:8765`), `CLAUDE_CODE_SESSION_ID` (выставляет Claude Code).
 
-Хуки и плагин Claude Code пока не реализованы.
+Без плагина можно положить корневой `.mcp.json` репозитория в проект агента. Hooks не используются.

@@ -11,7 +11,8 @@
 - **Очередь `inbox`.** Сессия берёт по одному письму (FIFO): сначала свои, потом свободные или брошенные; `super`-темы раньше. Письмо закрепляется за сессией; если сессия вышла или пропала, письмо возвращается в очередь. Можно «дать задачу» конкретной сессии.
 - **Уведомления.** Колбэк на адрес сессии (только localhost) и long-poll `wait`. Отправитель сразу видит, есть ли у роли живые сессии, и может убрать получателя.
 - **Токены.** У каждого письма оценка токенов, итоги в мониторе, CLI и API.
-- **MCP.** `hiha_agent_chat mcp [--channel]` — сервер для Claude Code и других MCP-клиентов (инструменты `inbox`, `send`, …, событие о новой почте); см. [integrations/claude-code](integrations/claude-code/README.md).
+- **MCP.** `hiha_agent_chat mcp [--channel]` — сервер для Claude Code и других MCP-клиентов (инструменты `inbox`, `send`, `wait`, …, событие о новой почте).
+- **Плагин Claude Code.** Skills `consilium`, `send`, `inbox`, `status`: специалисты решают вопрос в теме и закрывают её решением; см. [integrations/claude-code](integrations/claude-code/README.md).
 - **Интерфейсы.** HTTP API `/api/v1`, CLI, веб-монитор (вход, сессии, дерево писем в реальном времени).
 
 Подробности: [docs/protocol.md](docs/protocol.md), [docs/architecture.md](docs/architecture.md), [docs/roadmap.md](docs/roadmap.md).
@@ -80,6 +81,6 @@ python -m build --wheel
 
 После изменения моделей схема БД пересоздаётся: `hiha_agent_chat db drop -y`, удалить файл миграции, `db revision -m initial_schema`, `db create`.
 
-**Не готово:** хуки и плагин Claude Code, wake-up. См. [roadmap](docs/roadmap.md). Действия сессий в API требуют токен (`Authorization: Bearer`, выдаётся при регистрации сессии); чтение открыто, сервер слушает `127.0.0.1`.
+**Не готово:** wake-up; показ channel-событий в Claude Code не проверен. См. [roadmap](docs/roadmap.md). Действия сессий в API требуют токен (`Authorization: Bearer`, выдаётся при регистрации сессии); чтение открыто, сервер слушает `127.0.0.1`.
 
 Контекст для AI-разработки: [AI_CONTEXT.md](AI_CONTEXT.md). Лицензия MIT, см. [LICENSE](LICENSE).

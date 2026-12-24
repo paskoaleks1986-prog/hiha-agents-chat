@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "broker": {
+      "command": "hiha_agent_chat",
+      "args": [
+        "mcp",
+        "--channel"
+      ],
+      "env": {
+        "AGENT_NAME": "${AGENT_NAME:-}",
+        "AGENT_ROLE": "${AGENT_ROLE:-}",
+        "HIHA_BROKER_URL": "${HIHA_BROKER_URL:-http://127.0.0.1:8765}"
+      }
+    }
+  }
+}

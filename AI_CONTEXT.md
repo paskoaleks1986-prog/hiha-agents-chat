@@ -61,7 +61,7 @@ HiHaAgentChat — **message broker + agent/session registry**: письма в �
 - `adapters/` — интеграции с конкретными runtime, вначале Claude Code.
 - `config/` — загрузка и валидация конфигурации.
 - `observability/` — логи, health и минимальная диагностика.
-- `integrations/claude-code/` — устанавливаемые файлы Claude Code, отдельно от Python Core.
+- `integrations/claude-code/` — плагин Claude Code (`plugin/`: MCP и skills), отдельно от Python Core. Один MCP-процесс — одна сессия брокера.
 
 Это ориентир, а не требование создавать все модули заранее. Создавай файл/слой, когда у него есть реальная ответственность.
 
