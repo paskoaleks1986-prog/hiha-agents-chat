@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "hiha hook session-start",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

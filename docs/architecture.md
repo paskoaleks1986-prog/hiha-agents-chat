@@ -33,6 +33,7 @@ models/            ORM (models_chat, models_user), enums, base
 schemas/           base (UtcDatetime, ReadModel), registry, message (тела запросов), cli (письма, темы)
 storage/           migrations/ (Alembic), repositories/ (chat, registry, user)
 transports/http/   registry.py, messages.py, errors.py, params.py (токен сессии)
+adapters/claude_code/  session_start.py — хук SessionStart: стартовый контекст роли (только GET)
 transports/mcp/    broker.py (HTTP-клиент с токеном), server_mcp.py (инструменты), claude/channel.py (событие о почте); плагин — integrations/claude-code/plugin
 errors.py          группы ошибок и политика логов
 clock.py           utcnow / as_utc / to_local
@@ -79,4 +80,4 @@ tokens.py          оценка токенов
 
 ## Что не реализовано
 
-Hooks Claude Code, wake-up, ACK/retry доставки писем, очередь событий в БД. См. `roadmap.md`.
+Wake-up, ACK/retry доставки писем, очередь событий в БД. См. `roadmap.md`.

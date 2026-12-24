@@ -12,7 +12,7 @@
 - **Уведомления.** Колбэк на адрес сессии (только localhost) и long-poll `wait`. Отправитель сразу видит, есть ли у роли живые сессии, и может убрать получателя.
 - **Токены.** У каждого письма оценка токенов, итоги в мониторе, CLI и API.
 - **MCP.** `hiha mcp [--channel]` — сервер для Claude Code и других MCP-клиентов (инструменты `inbox`, `send`, `wait`, …, событие о новой почте).
-- **Плагин Claude Code.** Skills `consilium`, `send`, `inbox`, `status`: специалисты решают вопрос в теме и закрывают её решением; см. [integrations/claude-code](integrations/claude-code/README.md).
+- **Плагин Claude Code.** При старте сессии агент получает справку о темах своей роли. Skills `consilium`, `send`, `inbox`, `status`: специалисты решают вопрос в теме и закрывают её решением; см. [integrations/claude-code](integrations/claude-code/README.md).
 - **Интерфейсы.** HTTP API `/api/v1`, CLI, веб-монитор (вход, сессии, дерево писем в реальном времени).
 
 Подробности: [docs/protocol.md](docs/protocol.md), [docs/architecture.md](docs/architecture.md), [docs/roadmap.md](docs/roadmap.md).
