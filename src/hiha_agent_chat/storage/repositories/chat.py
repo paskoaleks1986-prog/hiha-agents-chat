@@ -125,7 +125,7 @@ def send(
     to_sessions: Sequence[int] = (),
 ) -> int:
     """Письмо от сессии. `to` — роли (письмо берёт любая их сессия), `to_sessions` — «дать задачу»:
-    письмо сразу закреплено за этими сессиями. Новой цепочке нужен topic_id, ответу — reply_to."""
+    письмо сразу закреплено за этими сессиями (read_at появится, когда они получат его через inbox). Новой цепочке нужен topic_id, ответу — reply_to."""
     to = list(dict.fromkeys(to))  # повторы убираем, порядок сохраняем
     to_sessions = list(dict.fromkeys(to_sessions))
     if not to and not to_sessions:
@@ -166,7 +166,7 @@ def send(
             text_msg=text_msg,
             tokens=estimate_tokens(text_msg),
             recipients=[Recipient(agent_id=a) for a in to]
-            + [Recipient(agent_id=s.agent_id, session_id=s.id, read_at=now) for s in assigned],
+            + [Recipient(agent_id=s.agent_id, session_id=s.id) for s in assigned],
             attachments=[Attachment(kind=AttachmentKind.FILE, target=f) for f in files]
             + [Attachment(kind=AttachmentKind.WEB, target=u) for u in links],
         )
@@ -194,6 +194,10 @@ def remove_recipient(message_id: int, role: str, by: str) -> None:
 def _waiting(role: str, me: int, now: datetime, hold: timedelta):
     """Письма роли, которые сессия `me` должна обработать: свои, свободные или брошенные.
 
+    Назначенное, но ещё не выданное через inbox письмо имеет read_at = NULL: ответы в теме его не
+    закрывают и срок удержания для него не идёт. Другой сессии оно достанется, только если
+    назначенная закрыта или её lease истёк.
+
     - своё: Recipient.session_id == me и срок удержания `hold` ещё не вышел;
     - свободное: session_id пуст;
     - брошенное: письмо ДРУГОЙ сессии, которая закрыта, у которой истёк lease или которая держит
@@ -213,7 +217,8 @@ def _waiting(role: str, me: int, now: datetime, hold: timedelta):
         )
         .exists()
     )
-    held_too_long = Recipient.read_at <= now - hold
+    # без IS NOT NULL сравнение с NULL дало бы NULL, и ~held_too_long отбросил бы письмо
+    held_too_long = and_(Recipient.read_at.is_not(None), Recipient.read_at <= now - hold)
     abandoned = and_(
         Recipient.session_id != me,
         or_(owner.ended_at.is_not(None), owner.lease_expires_at <= now, held_too_long),
@@ -247,8 +252,9 @@ def inbox(
     now = utcnow()
     with SyncSessionFactory.begin() as db:
         role = _live_session(db, session_id, now).agent_id
-        mine_first = case((Recipient.session_id == session_id, 0), else_=1)
-        # свои письма первыми (начатое доделываем), внутри группы super раньше обычных, затем FIFO
+        mine = Recipient.session_id == session_id
+        # начатое, затем назначенное мне, затем остальные; внутри группы super раньше, потом FIFO
+        mine_first = case((and_(mine, Recipient.read_at.is_not(None)), 0), (mine, 1), else_=2)
         urgent_first = case((Topic.priority == TopicPriority.SUPER, 0), else_=1)
         q = (
             _waiting(role, session_id, now, hold)
@@ -281,6 +287,9 @@ def inbox(
                     )
                     db.expire_all()
                     continue
+            elif rec.read_at is None:  # назначенное письмо получено впервые
+                rec.read_at = now
+                db.flush()
             return MessageOut.model_validate(
                 db.scalar(
                     select(Message)
@@ -296,11 +305,16 @@ def inbox(
 
 
 def holds_claim(session_id: int, hold: timedelta = DEFAULT_HOLD) -> bool:
-    """Занята ли сессия: за ней закреплено письмо, на которое она ещё не ответила."""
+    """Занята ли сессия: она получила письмо и ещё не ответила. Назначенное, но не полученное
+    письмо занятой не делает, иначе wait и callback о нём бы не сообщали."""
     now = utcnow()
     with SyncSessionFactory() as db:
         role = _live_session(db, session_id, now).agent_id
-        q = _waiting(role, session_id, now, hold).where(Recipient.session_id == session_id).limit(1)
+        q = (
+            _waiting(role, session_id, now, hold)
+            .where(Recipient.session_id == session_id, Recipient.read_at.is_not(None))
+            .limit(1)
+        )
         return db.execute(q).first() is not None
 
 

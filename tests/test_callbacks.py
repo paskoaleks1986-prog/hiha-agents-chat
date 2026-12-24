@@ -58,10 +58,11 @@ def test_callback_pushes_to_idle_session_only(db, receiver, monkeypatch) -> None
     monkeypatch.setattr(notify, "_delay", lambda: 0.05)
     dev, idle, busy = _session("dev"), _session("tester"), _session("tester")
     registry.set_callback(idle, url)
-    registry.set_callback(busy, url + "-busy")  # на этот адрес стучать не должны
     topic = message.open_topic(dev, "t")
 
-    message.send(dev, [], "лично занятой", topic_id=topic, to_sessions=[busy])  # busy держит письмо
+    message.send(dev, [], "лично занятой", topic_id=topic, to_sessions=[busy])
+    message.inbox(busy)  # получила письмо: теперь занята
+    registry.set_callback(busy, url + "-busy")  # на этот адрес стучать не должны
     message.send(dev, ["tester"], "первое", topic_id=topic)
     message.send(dev, ["tester"], "второе", topic_id=topic)  # склеится с первым
 

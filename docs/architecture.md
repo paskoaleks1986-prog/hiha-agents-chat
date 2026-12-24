@@ -45,7 +45,7 @@ tokens.py          оценка токенов
 - `agent_sessions(id, agent_id, runtime_session_id, cwd, token_hash, callback_url, pid, started_at, last_activity_at, lease_expires_at, ended_at)` — инстанс роли. Живость не флагом: `ended_at IS NULL` и lease в будущем.
 - `topics(id, title, opened_by, status, priority, created_at, closed_at)` — статусы `open`, `in_progress`, `postponed`, `resolved`, `closed`; приоритеты `normal`, `super`.
 - `messages(id, topic_id, reply_to, sender_id, sender_session_id, text_msg, tokens, created_at)`. Составные внешние ключи: ответ только внутри своей темы, сессия-отправитель принадлежит роли-отправителю.
-- `recipients(message_id, agent_id, session_id, read_at)` — получатель (роль), когда письмо взято: сессия и время.
+- `recipients(message_id, agent_id, session_id, read_at)` — получатель (роль); сессия заполняется при назначении или взятии, `read_at` — когда сессия получила письмо.
 - `attachments(id, message_id, kind[file|web], target)`, `users(login, password)` (только монитор).
 
 ## Ошибки и логи

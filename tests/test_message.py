@@ -130,3 +130,48 @@ def test_expired_claim_is_not_returned_to_its_previous_owner(db) -> None:
     assert chat.inbox(b, hold=expired).id == mid  # перехватила другая сессия роли
     assert chat.inbox(a) is None  # A с B за письмо не конкурирует
     assert chat.inbox(b).id == mid  # у B оно теперь своё (свежий срок удержания)
+
+
+def test_reply_does_not_close_assigned_tasks_not_yet_received(db) -> None:
+    pm, dev = _session("pm"), _session("dev")
+    topic = message.open_topic(pm, "t")
+    a = message.send(pm, [], "задача A", topic_id=topic, to_sessions=[dev])
+    b = message.send(pm, [], "задача B", topic_id=topic, to_sessions=[dev])
+
+    assert message.inbox(dev).id == a
+    message.send(dev, ["pm"], "A готова", reply_to=a)
+    assert message.pending(dev) == {topic: 1}
+    got = message.inbox(dev)
+    assert got.id == b and got.recipients[0].read_at is not None
+
+
+def test_started_task_goes_before_a_more_urgent_assigned_one(db) -> None:
+    pm, dev = _session("pm"), _session("dev")
+    plain = message.open_topic(pm, "обычная")
+    urgent = message.open_topic(pm, "срочная", TopicPriority.SUPER)
+    started = message.send(pm, ["dev"], "начатая", topic_id=plain)
+    assert message.inbox(dev).id == started
+
+    message.send(pm, [], "срочная", topic_id=urgent, to_sessions=[dev])
+    assert message.inbox(dev).id == started
+
+
+def test_assigned_task_is_announced_and_hold_starts_on_receipt(db) -> None:
+    pm, dev, other = _session("pm"), _session("dev"), _session("dev")
+    topic = message.open_topic(pm, "t")
+    task = message.send(pm, [], "задача", topic_id=topic, to_sessions=[dev])
+
+    assert chat.get_message(task).recipients[0].read_at is None  # назначено, но ещё не получено
+    assert message.wait_ready(dev) == {topic: 1}  # wait и callback о задаче сообщают
+    assert chat.inbox(other, hold=timedelta(0)) is None  # срок удержания ещё не идёт
+    assert chat.inbox(dev).id == task
+    assert message.wait_ready(dev) is None  # получил — занят
+
+
+def test_assigned_task_returns_to_the_role_if_the_session_leaves(db) -> None:
+    pm, dev, other = _session("pm"), _session("dev"), _session("dev")
+    topic = message.open_topic(pm, "t")
+    task = message.send(pm, [], "задача", topic_id=topic, to_sessions=[dev])
+
+    registry.unregister_session(dev)
+    assert message.inbox(other).id == task
