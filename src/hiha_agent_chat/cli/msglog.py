@@ -30,7 +30,7 @@ class Fetch(Protocol):
 def cut(text: str, width: int | None) -> str:
     if width is None or len(text) <= width:
         return text
-    return text[:width] + "… [обрезано]"
+    return text[:width] + "… [cut]"
 
 
 def fmt(msg: Message, width: int | None) -> str:
@@ -38,31 +38,31 @@ def fmt(msg: Message, width: int | None) -> str:
     # @N — номер сессии, ✓ — письмо взято
     # [USER] — сессия, где работает человек; у писем для агентов (inbox) этих полей нет
     mine = getattr(msg, "attended_sessions", frozenset())
-    unanswered = " без ответа" if getattr(msg, "closed", False) else " …ждём"
+    unanswered = " no reply" if getattr(msg, "closed", False) else " …awaiting"
     to = ", ".join(
         r.agent_id
         + (f"@{r.session_id}" if r.session_id else "")
         + (" [USER]" if r.session_id in mine else "")
-        + (" (слушает)" if not r.need_answer else "")
+        + (" (listener)" if not r.need_answer else "")
         + (" ✓" if r.read_at else "")
         + (unanswered if r.agent_id in getattr(msg, "waiting", ()) else "")
         for r in msg.recipients
     )
     tag = " [USER]" if getattr(msg, "attended", False) else ""
-    tag += " [ИТОГ]" if getattr(msg, "summary", False) else ""
-    return f"#{msg.id}  {msg.sender_id}@{msg.sender_session_id}{tag} → {to}  {to_local(msg.created_at):%Y-%m-%d %H:%M}  ≈{msg.tokens} ток.\n    {body}\n"
+    tag += " [SUMMARY]" if getattr(msg, "summary", False) else ""
+    return f"#{msg.id}  {msg.sender_id}@{msg.sender_session_id}{tag} → {to}  {to_local(msg.created_at):%Y-%m-%d %H:%M}  ≈{msg.tokens} tok.\n    {body}\n"
 
 
 def run(fetch: Fetch, argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="hiha log")
-    p.add_argument("-n", type=int, help="сколько последних писем (по умолчанию 10)")
-    p.add_argument("--days", type=int, help="за сколько дней")
-    p.add_argument("--agent", help="только этот агент")
-    p.add_argument("-t", "--topic", type=id_arg, help="одна тема целиком, по порядку")
-    p.add_argument("--archive", help="читать из архива (имя из `db archive list`)")
-    p.add_argument("--full", action="store_true", help="не обрезать текст")
-    p.add_argument("--before", type=id_arg, help="письма старше этого id")
-    p.add_argument("-f", "--follow", action="store_true", help="ждать новые")
+    p.add_argument("-n", type=int, help="how many latest messages (default 10)")
+    p.add_argument("--days", type=int, help="for how many days")
+    p.add_argument("--agent", help="only this agent")
+    p.add_argument("-t", "--topic", type=id_arg, help="one whole topic, in order")
+    p.add_argument("--archive", help="read from an archive (name from `db archive list`)")
+    p.add_argument("--full", action="store_true", help="do not cut the text")
+    p.add_argument("--before", type=id_arg, help="messages older than this id")
+    p.add_argument("-f", "--follow", action="store_true", help="wait for new ones")
     args = p.parse_args(argv)
     if args.archive and args.follow:
         p.error("--follow makes no sense for an archive: it never changes")
@@ -84,7 +84,7 @@ def run(fetch: Fetch, argv: list[str] | None = None) -> None:
         # как в git log: новые сверху; одну тему читают как разговор, по порядку
         ordered = msgs if args.topic else reversed(msgs)
         text = "\n".join(fmt(m, width) for m in ordered)
-        pydoc.pager(text or "Писем нет")
+        pydoc.pager(text or "No messages")
         return
 
     last_id = 0

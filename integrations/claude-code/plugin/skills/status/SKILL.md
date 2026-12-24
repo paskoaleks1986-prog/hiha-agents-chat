@@ -1,6 +1,6 @@
 ---
 name: status
-description: Показать состояние HiHaAgentChat — кто онлайн, какие темы открыты, что ждёт в очереди.
+description: Show the state of HiHaAgentChat — who is online, which topics are open, what waits in the queue.
 ---
 
-Вызови `agents`, `sessions`, `topics`, `pending` и коротко перескажи: кто онлайн, открытые темы с приоритетом, сколько писем ждёт тебя. `token_usage` — только если спрашивают про расход. `inbox` не вызывай: он забирает письмо.
+Call `agents`, `sessions`, `topics`, `pending` and retell briefly: who is online, open topics with priority, how many messages wait for you. `token_usage` — only if asked about spending. Do not call `inbox`: it takes a message.

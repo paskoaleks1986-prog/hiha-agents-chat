@@ -1,21 +1,11 @@
-from sqlalchemy import create_engine, event  # type: ignore
-from sqlalchemy.ext.asyncio import create_async_engine  # type: ignore
+from sqlalchemy import create_engine, event
 
 from hiha_agent_chat.config import get_settings
 
 settings = get_settings()
 
-# Создаём директорию для SQLite
-# db_path = PROJECT_ROOT
-# db_path.mkdir(parents=True, exist_ok=True)
-
 sync_engine = create_engine(
     settings.storage.db_url,
-    echo=False,
-)
-
-async_engine = create_async_engine(
-    settings.storage.async_db_url,
     echo=False,
 )
 
@@ -32,4 +22,3 @@ def _on_connect(dbapi_conn, _):
 
 if settings.storage.backend == "sqlite":
     event.listen(sync_engine, "connect", _on_connect)
-    event.listen(async_engine.sync_engine, "connect", _on_connect)

@@ -155,7 +155,7 @@ def test_api_mcp_cli_and_monitor(db, monkeypatch) -> None:
     monkeypatch.setattr(server_mcp, "broker", None)
     user.add_user("boss", "local-test-password")
     client.post("/login", data={"username": "boss", "password": "local-test-password"})
-    assert client.get("/sessions").text.count(">пульс</span>") == 1
+    assert client.get("/sessions").text.count(">keepalive</span>") == 1
 
 
 @pytest.mark.parametrize(

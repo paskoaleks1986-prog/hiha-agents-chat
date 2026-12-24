@@ -1,7 +1,7 @@
 <!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Handoff monitor</title>
+<title>HiHaAgentChat monitor</title>
 <script src="https://cdn.jsdelivr.net/npm/htmx.org@2.0.11/dist/htmx.min.js"></script>
 <style>
   body { font-family: monospace; max-width: 900px; margin: auto; padding: 1em }
@@ -26,10 +26,10 @@
 </style>
 
 <form method="get" action="/">
-  <label>база:
+  <label>database:
     <select name="archive" onchange="this.form.submit()">
-      <option value="">рабочая</option>
-      {% for a in archives %}<option value="{{ a.name }}" {{ "selected" if a.name == archive }}>архив {{ a.name }}</option>{% endfor %}
+      <option value="">live</option>
+      {% for a in archives %}<option value="{{ a.name }}" {{ "selected" if a.name == archive }}>archive {{ a.name }}</option>{% endfor %}
     </select>
   </label>
 </form>
@@ -37,20 +37,20 @@
       hx-trigger="load, change{% if not archive %}, every 2s [!document.getElementById('pause').checked]{% endif %}">
   <input type="hidden" name="archive" value="{{ archive }}">
   <select name="topic">
-    <option value="">все темы</option>
+    <option value="">all topics</option>
     {% for t in topics %}<option value="{{ t.id }}">{{ "[USER] " if t.attended }}{{ "! " if t.priority == "super" }}{{ t.title }} ({{ t.status }})</option>{% endfor %}
   </select>
   <select name="agent">
-    <option value="">все агенты</option>
+    <option value="">all agents</option>
     {% for a in agents %}<option>{{ a.id }}</option>{% endfor %}
   </select>
   <select name="days">
-    <option value="">за всё время</option>
-    <option value="1">за сутки</option>
-    <option value="7">за неделю</option>
+    <option value="">all time</option>
+    <option value="1">last day</option>
+    <option value="7">last week</option>
   </select>
-  <label><input type="checkbox" id="pause"> пауза</label>
-  <a href="/logout">выйти</a>
+  <label><input type="checkbox" id="pause"> pause</label>
+  <a href="/logout">sign out</a>
 </form>
 {% if not archive %}
 <div hx-get="/sessions" hx-trigger="load, every 5s"></div>

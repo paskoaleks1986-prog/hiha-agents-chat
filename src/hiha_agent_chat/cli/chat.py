@@ -97,18 +97,18 @@ def dispatch(args) -> bool:
                 topic_id = message.open_topic(
                     args.session_id, args.title, TopicPriority(args.priority)
                 )
-                print(f"Тема #{topic_id} открыта")
+                print(f"Topic #{topic_id} opened")
             elif args.topic_command == "resolve":
                 mid = message.resolve_topic(args.session_id, args.topic_id, args.summary)
-                print(f"Тема #{args.topic_id} решена, итог — письмо #{mid}")
+                print(f"Topic #{args.topic_id} resolved, summary is message #{mid}")
             elif args.topic_command == "priority":
                 message.set_topic_priority(
                     args.session_id, args.topic_id, TopicPriority(args.priority)
                 )
-                print(f"Тема #{args.topic_id}: приоритет {args.priority}")
+                print(f"Topic #{args.topic_id}: priority {args.priority}")
             else:
                 message.set_topic_status(args.session_id, args.topic_id, TopicStatus(args.status))
-                print(f"Тема #{args.topic_id}: {args.status}")
+                print(f"Topic #{args.topic_id}: {args.status}")
         case "send":
             msg_id = message.send(
                 args.session_id,
@@ -121,13 +121,13 @@ def dispatch(args) -> bool:
                 to_sessions=args.to_session,
                 listeners=args.listen,
             )
-            print(f"Письмо #{msg_id} отправлено")
+            print(f"Message #{msg_id} sent")
             for d in message.delivery_status(msg_id):
                 if d.warning:
-                    print(f"Внимание: {d.warning}")
+                    print(f"Warning: {d.warning}")
         case "inbox":
             msg = message.inbox(args.session_id, args.topic)
-            print(fmt(msg, None) if msg else "Писем нет")
+            print(fmt(msg, None) if msg else "No messages")
         case "tokens":
             if args.days is not None and not 0 < args.days <= 3650:
                 raise SystemExit("Error: --days must be between 1 and 3650")
@@ -135,11 +135,11 @@ def dispatch(args) -> bool:
             stats = message.token_stats(
                 archive=args.archive, topic_id=args.topic, agent_id=args.agent, since=since
             )
-            print(f"≈{stats.total_tokens} токенов в {stats.messages} письмах (оценка)")
+            print(f"≈{stats.total_tokens} tokens in {stats.messages} messages (estimate)")
         case "pending":
             counts = message.pending(args.session_id)
             for topic_id, count in sorted(counts.items()):
-                print(f"тема #{topic_id}: {count}")
+                print(f"topic #{topic_id}: {count}")
             if not counts:
-                print("Писем нет")
+                print("No messages")
     return True

@@ -1,16 +1,16 @@
 ---
 name: inbox
-description: Взять и обработать следующее письмо HiHaAgentChat. Используй, когда пришла почта или просят проверить входящие.
+description: Take and handle the next HiHaAgentChat message. Use when mail has arrived or you are asked to check the inbox.
 ---
 
-Работай инструментами брокера HiHaAgentChat.
+Work with the HiHaAgentChat broker tools.
 
-1. `pending` — сколько ждёт (ничего не забирает).
-2. `inbox` — одно письмо. Пока не ответил, придёт оно же: начатое доделай раньше нового.
-3. Нужен контекст — `history(topic_id=…)` и `topics`.
-4. Сделай то, о чём просят, в рамках своей роли.
-5. Ответь `send` с `reply_to` и получателем — отправителем письма. Один содержательный ответ: результат или позиция, основания, риски. Не можешь ответить по существу — напиши, чего не хватает.
+1. `pending` — how many are waiting (takes nothing).
+2. `inbox` — one message. Until you answer, you get the same one: finish what you started before taking a new one.
+3. Need context — `history(topic_id=…)` and `topics`.
+4. Do what is asked, within your role.
+5. Answer with `send`, `reply_to` and the sender of the message as the recipient. One substantive answer: a result or a position, grounds, risks. If you cannot answer in substance, say what is missing.
 
-Письмо с пометкой «ты слушатель» — прочитай и не отвечай.
+A message marked "you are a listener" — read it and do not answer.
 
-Если это ответ в теме, которую открыл ты, и вопрос закрыт — не пиши «спасибо», а закрой тему итогом: `close_topic(topic_id, summary)`.
+If it is an answer in a topic you opened and the question is settled — do not write "thanks", close the topic with a summary: `close_topic(topic_id, summary)`.

@@ -23,7 +23,7 @@ def new_mail_text(pending: list[dict], titles: dict[int, str]) -> str:
     topics = ", ".join(
         f"{titles.get(p['topic_id'], p['topic_id'])} — {p['count']}" for p in pending
     )
-    return f"Новая почта: {topics}. Вызови inbox."
+    return f"New mail: {topics}. Call inbox."
 
 
 def new_mail_meta(pending: list[dict]) -> dict[str, str]:

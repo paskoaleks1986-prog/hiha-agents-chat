@@ -88,7 +88,7 @@ def test_monitor_login(db) -> None:
     assert (
         "видно в мониторе" in log and "alice@1" in log and "bob" in log
     )  # отправитель с номером сессии
-    assert "ток." in log and "всего в чате: 1 писем" in log  # токены у письма и итоги
+    assert "tok." in log and "total: 1 messages" in log  # токены у письма и итоги
     assert "alice" in c.get("/sessions").text and "online" in c.get("/sessions").text
 
 

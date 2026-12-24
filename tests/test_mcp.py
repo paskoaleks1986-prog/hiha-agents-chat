@@ -35,23 +35,23 @@ def test_tools_full_flow(agents) -> None:
     dev.client.post("/api/v1/agents", json={"id": "ghost", "role": "без сессий"})
 
     sent = server_mcp.send(to=["tester", "ghost"], text="проверь модуль", topic="Задача 12")
-    assert "Отправлено, письмо #1" in sent and "No active sessions of 'ghost'" in sent
+    assert "Sent, message #1" in sent and "No active sessions of 'ghost'" in sent
     assert "Unknown recipient" in _error(
         lambda: server_mcp.send(to=["nobody"], text="x", topic="t")
     )
 
     agents("tester")
-    assert "tester (это ты): tester (сессий online: 1)" in server_mcp.agents()
+    assert "tester (this is you): tester (sessions online: 1)" in server_mcp.agents()
     assert "Задача 12: 1" in server_mcp.pending()
     got = server_mcp.inbox()
-    assert "проверь модуль" in got and "от dev (сессия " in got
+    assert "проверь модуль" in got and "from dev (session " in got
     assert server_mcp.inbox() == got  # пока не ответил, то же письмо
-    assert "Отправлено" in server_mcp.send(to=["dev"], text="готово", reply_to=1)
-    assert server_mcp.inbox() == "Новых писем нет"
+    assert "Sent" in server_mcp.send(to=["dev"], text="готово", reply_to=1)
+    assert server_mcp.inbox() == "No new messages"
 
     agents("dev")
     assert "готово" in server_mcp.inbox()
-    assert "Тема #1: closed" in server_mcp.topic_status(1, status="closed")
+    assert "Topic #1: closed" in server_mcp.topic_status(1, status="closed")
     assert "Only the agent that opened" in _error(
         lambda: (agents("tester"), server_mcp.topic_status(1, priority="super"))[1]
     )
@@ -65,14 +65,14 @@ def test_broker_reconnects_when_session_was_closed(agents) -> None:
     old = tester.session_id
     registry.unregister_session(old)  # брокер закрыл сессию, пока клиент молчал
 
-    assert server_mcp.inbox() == "Новых писем нет"  # клиент сам завёл новую сессию
+    assert server_mcp.inbox() == "No new messages"  # клиент сам завёл новую сессию
     assert tester.session_id != old
 
 
 def test_errors_are_readable(agents) -> None:
     agents("dev")
-    assert "Нужен topic" in _error(lambda: server_mcp.send(to=["dev"], text="x"))
-    assert "Нужен хотя бы" in _error(lambda: server_mcp.send(to=[], text="x", topic="t"))
+    assert "topic is required" in _error(lambda: server_mcp.send(to=["dev"], text="x"))
+    assert "At least one recipient" in _error(lambda: server_mcp.send(to=[], text="x", topic="t"))
     server_mcp.broker = Broker("dev", client=httpx.Client(base_url="http://127.0.0.1:1", timeout=1))
     assert "not reachable" in _error(server_mcp.agents)
 
@@ -80,7 +80,7 @@ def test_errors_are_readable(agents) -> None:
 @pytest.mark.filterwarnings("ignore::DeprecationWarning")
 def test_channel_text_and_wait(agents) -> None:
     assert channel.new_mail_text([{"topic_id": 3, "count": 2}], {3: "Задача"}) == (
-        "Новая почта: Задача — 2. Вызови inbox."
+        "New mail: Задача — 2. Call inbox."
     )
     tester = agents("tester")
     assert tester.wait(timeout=1) is None
@@ -130,8 +130,8 @@ def test_topics_and_topic_history(agents) -> None:
     server_mcp.send(to=["tester"], text="про вторую", topic="Вторая")
     server_mcp.close_topic(1, "решено")
 
-    assert server_mcp.topics() == "#2 Вторая — open, normal, открыл dev"
-    assert "#1 Первая [итог: письмо #3] — resolved" in server_mcp.topics(active_only=False)
+    assert server_mcp.topics() == "#2 Вторая — open, normal, opened by dev"
+    assert "#1 Первая [summary: message #3] — resolved" in server_mcp.topics(active_only=False)
     assert "про вторую" in server_mcp.history(topic_id=2)
     assert "про первую" not in server_mcp.history(topic_id=2)
 
@@ -139,7 +139,7 @@ def test_topics_and_topic_history(agents) -> None:
 def test_failed_send_leaves_no_open_topic(agents) -> None:
     agents("dev")
     _error(lambda: server_mcp.send(to=["nobody"], text="x", topic="t"))
-    assert server_mcp.topics() == "Тем нет"
+    assert server_mcp.topics() == "No topics"
 
 
 def test_channel_meta_has_only_strings() -> None:
@@ -152,8 +152,8 @@ def test_wait_counts_letters_without_taking_them(agents) -> None:
     agents("dev").connect()
     server_mcp.send(to=["tester"], text="раз", topic="t")
     agents("tester")
-    assert server_mcp.wait(count=1, timeout=1) == "Ждёт писем: 1"
-    assert server_mcp.wait(count=2, timeout=1) == "Ждёт писем: 1 из 2"
+    assert server_mcp.wait(count=1, timeout=1) == "Messages waiting: 1"
+    assert server_mcp.wait(count=2, timeout=1) == "Messages waiting: 1 of 2"
     assert "раз" in server_mcp.inbox()
 
 
@@ -168,7 +168,7 @@ def test_wait_does_not_hope_for_answers_in_a_full_topic(agents, monkeypatch) -> 
     started = time.monotonic()
     answer = server_mcp.wait(count=2, timeout=20)
     assert time.monotonic() - started < 5
-    assert "1 из 2" in answer and "#1" in answer and "close_topic" in answer
+    assert "1 of 2" in answer and "#1" in answer and "close_topic" in answer
     assert "мнение" in server_mcp.inbox()
     server_mcp.close_topic(1, "итог")
 
@@ -182,4 +182,4 @@ def test_given_role_updates_existing_agent(agents) -> None:
 
 def test_instructions_tell_the_agent_who_it_is() -> None:
     text = server_mcp.instructions("dba", "Специалист по БД")
-    assert "Твоё имя в брокере: dba. Твоя роль: Специалист по БД." in text
+    assert "Your name in the broker: dba. Your role: Специалист по БД." in text

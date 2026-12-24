@@ -120,7 +120,7 @@ def test_monitor_and_cli_show_the_mark(db, capsys, monkeypatch) -> None:
     with TestClient(app) as client:
         client.post("/login", data={"username": "boss", "password": "local-test-password"})
         log = client.get("/log").text
-        assert log.count('class="msg attended"') == 1 and "[тема USER]" in log
+        assert log.count('class="msg attended"') == 1 and "[USER topic]" in log
         assert log.count(">USER</span>") == 2  # отправитель первого письма и получатель ответа
         assert ">USER</span>" in client.get("/sessions").text
         topics = client.get("/topics").text

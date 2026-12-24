@@ -37,7 +37,7 @@ def test_registry_commands(db, run, capsys):
 
 
 def test_log_and_unknown_args(db, run):
-    assert "Писем нет" in run("log", "-n", "3")
+    assert "No messages" in run("log", "-n", "3")
     with pytest.raises(SystemExit):
         run("db", "check", "--bad")
 
@@ -48,21 +48,21 @@ def test_chat_commands(db, run, capsys):
     run("session", "start", "dev")
     run("session", "start", "tester")
 
-    assert "Тема #1 открыта" in run("topic", "open", "1", "Задача 12")
-    assert "Письмо #1" in run("send", "1", "проверь модуль", "--to", "tester", "-t", "1")
-    assert "тема #1: 1" in run("pending", "2")
+    assert "Topic #1 opened" in run("topic", "open", "1", "Задача 12")
+    assert "Message #1" in run("send", "1", "проверь модуль", "--to", "tester", "-t", "1")
+    assert "topic #1: 1" in run("pending", "2")
 
     got = run("inbox", "2")  # письмо закрепилось за сессией 2 (tester)
     assert "проверь модуль" in got and "tester@2" in got
-    assert "Письмо #2" in run("send", "2", "готово", "--to", "dev", "-r", "1")
-    assert "Писем нет" in run("inbox", "2")
+    assert "Message #2" in run("send", "2", "готово", "--to", "dev", "-r", "1")
+    assert "No messages" in run("inbox", "2")
 
     with pytest.raises(SystemExit) as e:  # статус чужой темы
         run("topic", "status", "2", "1", "closed")
     assert e.value.code == 1 and "Error: Only the agent that opened" in capsys.readouterr().err
     assert "closed" in run("topic", "status", "1", "1", "closed")
     assert "Задача 12" in run("topic", "list")
-    assert "в 2 письмах" in run("tokens") and "в 0 письмах" in run("tokens", "--agent", "ghost")
+    assert "in 2 messages" in run("tokens") and "in 0 messages" in run("tokens", "--agent", "ghost")
 
 
 def test_log_of_one_topic_reads_in_order(db, run) -> None:
@@ -87,8 +87,8 @@ def test_database_commands_name_the_topics_that_leave(db, run, tmp_path, monkeyp
     run("session", "start", "dev")
     run("topic", "open", "1", "старый вопрос")
     run("send", "1", "x", "--to", "dev", "-t", "1")
-    assert "уедет при следующей архивации" in run("db", "topic", "close", "1")
+    assert "archived on the next run" in run("db", "topic", "close", "1")
     status = run("db", "status")
-    assert "#1  старый вопрос" in status and "Уедут в архив" in status
+    assert "#1  старый вопрос" in status and "To be archived" in status
     assert "#1  старый вопрос" in run("db", "archive")
     assert "test-" in run("db", "archive", "list")

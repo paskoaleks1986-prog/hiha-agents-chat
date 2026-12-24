@@ -34,7 +34,7 @@ class AttachmentKind(StrEnum):
 
 
 class SessionStatus(StrEnum):
-    """Статус сессии агента (agent_sessions.status)."""
+    """Статус сессии агента: вычисляется по lease и ended_at, в БД не хранится."""
 
     ONLINE = "online"
     OFFLINE = "offline"
