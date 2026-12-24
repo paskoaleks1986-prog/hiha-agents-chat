@@ -33,15 +33,12 @@ class StorageSettings(BaseModel):
 
 
 class RegistrySettings(BaseModel):
-    # Claude Code молчит минутами, поэтому lease не секундный
-    heartbeat_interval_seconds: int = Field(default=60, gt=0)
-    session_lease_seconds: int = Field(default=600, gt=0)  # продлевается любым вызовом сессии
+    # Claude Code молчит минутами, поэтому lease не секундный. Отдельного heartbeat нет:
+    # активность подтверждают сами действия сессии (send, inbox, pending, вход в wait…)
+    session_lease_seconds: int = Field(default=600, gt=0)
     # максимум, сколько письмо держит сессия: пока оно у сессии, её lease не короче этого срока,
     # а по его истечении письмо может перехватить другая сессия роли
     claim_hold_seconds: int = Field(default=3600, gt=0)
-    expire_check_seconds: int = Field(
-        default=15, gt=0
-    )  # как часто фон закрывает просроченные сессии
     callback_retries: int = Field(
         default=3, ge=0
     )  # повторов колбэка после сбоя, затем он снимается
@@ -53,11 +50,7 @@ class RegistrySettings(BaseModel):
     )  # пауза перед уведомлением по callback, письма за неё склеиваются
 
     @model_validator(mode="after")
-    def _lease_longer_than_heartbeat(self):
-        if self.session_lease_seconds <= self.heartbeat_interval_seconds:
-            raise ValueError(
-                "session_lease_seconds must be greater than heartbeat_interval_seconds"
-            )
+    def _hold_not_shorter_than_lease(self):
         if self.claim_hold_seconds < self.session_lease_seconds:
             raise ValueError("claim_hold_seconds must not be less than session_lease_seconds")
         return self

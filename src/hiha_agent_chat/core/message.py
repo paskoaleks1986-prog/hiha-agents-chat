@@ -69,12 +69,14 @@ def remove_recipient(session_id: int, message_id: int, role: str) -> MessageOut:
     return chat.get_message(message_id)
 
 
-def wait_ready(session_id: int) -> dict[int, int] | None:
+def wait_ready(session_id: int, touch: bool = True) -> dict[int, int] | None:
     """Есть ли что-то для сессии, которая свободна. Занятая сессия ничего не ждёт (None).
 
-    Сам вызов продлевает lease: процесс, который опрашивает, считается живым.
+    touch=True продлевает lease. Long-poll делает это один раз при входе в ожидание, повторные
+    проверки в цикле (touch=False) только читают: запись на каждом проходе не нужна.
     """
-    registry.heartbeat(session_id)
+    if touch:
+        registry.heartbeat(session_id)
     if chat.holds_claim(session_id, _hold()):
         return None
     return chat.pending(session_id, hold=_hold()) or None

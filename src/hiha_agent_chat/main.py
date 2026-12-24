@@ -1,6 +1,5 @@
 # запуск: hiha_agent_chat server start
-import asyncio
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from starlette.middleware.sessions import SessionMiddleware
@@ -10,7 +9,6 @@ from hiha_agent_chat.config import get_settings
 from hiha_agent_chat.db.init import init_db
 from hiha_agent_chat.errors import log
 from hiha_agent_chat.transports.http import errors, messages, registry
-from hiha_agent_chat.workers import session_scheduler
 
 
 @asynccontextmanager
@@ -20,14 +18,7 @@ async def lifespan(app: FastAPI):
     except Exception:
         log.critical("Cannot initialise the database at %s", get_settings().storage.resolved_path)
         raise  # без БД сервер не должен подниматься
-    interval = get_settings().registry.expire_check_seconds
-    scheduler = asyncio.create_task(session_scheduler.run(interval))
-    try:
-        yield
-    finally:
-        scheduler.cancel()
-        with suppress(asyncio.CancelledError):
-            await scheduler
+    yield
 
 
 app = FastAPI(

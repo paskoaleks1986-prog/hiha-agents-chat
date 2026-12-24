@@ -194,9 +194,11 @@ def remove_recipient(message_id: int, role: str, by: str) -> None:
 def _waiting(role: str, me: int, now: datetime, hold: timedelta):
     """Письма роли, которые сессия `me` должна обработать: свои, свободные или брошенные.
 
-    - своё: Recipient.session_id == me;
+    - своё: Recipient.session_id == me и срок удержания `hold` ещё не вышел;
     - свободное: session_id пуст;
-    - брошенное: сессия-владелец закрыта, её lease истёк или письмо у неё дольше `hold`;
+    - брошенное: письмо ДРУГОЙ сессии, которая закрыта, у которой истёк lease или которая держит
+      письмо дольше `hold`. Своё просроченное письмо сессии не возвращается ни как своё, ни как
+      брошенное: иначе она и перехватившая его сессия считали бы письмо своим одновременно.
     и во всех случаях владелец ещё не ответил в этой теме после того, как взял письмо.
     Тема должна быть активной.
     """
@@ -212,7 +214,10 @@ def _waiting(role: str, me: int, now: datetime, hold: timedelta):
         .exists()
     )
     held_too_long = Recipient.read_at <= now - hold
-    abandoned = or_(owner.ended_at.is_not(None), owner.lease_expires_at <= now, held_too_long)
+    abandoned = and_(
+        Recipient.session_id != me,
+        or_(owner.ended_at.is_not(None), owner.lease_expires_at <= now, held_too_long),
+    )
     return (
         select(Recipient, Message)
         .join(Message, Message.id == Recipient.message_id)
