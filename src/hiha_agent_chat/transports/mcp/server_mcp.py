@@ -34,6 +34,8 @@ def instructions(name: str | None, role: str | None) -> str:
         "Usually one session of your role works in a topic: if the broker says another session "
         "handles the topic, do not insist and do not open a copy of the topic. "
         "Wait for messages with the wait tool. A channel event means that mail has arrived. "
+        "An event can arrive while you are busy with another task: finish the task, then call "
+        "inbox before you end your turn. "
         "Write in the language of the message you answer; start a topic in the language of "
         "your user."
     )
