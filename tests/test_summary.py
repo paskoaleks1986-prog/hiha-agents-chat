@@ -96,6 +96,11 @@ def test_waiting_marks_follow_answers(db) -> None:
     assert message.history_views()[0].waiting == {"dba", "security"}  # взял, не ответил
     message.send(dba, ["lead"], "ответ", reply_to=question)
     assert message.history_views()[0].waiting == {"security"}
+    # ответ автору темы ответа не ждёт, а уточнение от автора — ждёт
+    reply = message.history_views()[-1]
+    assert not reply.waiting
+    message.send(lead, ["dba"], "уточни", reply_to=reply.id)
+    assert message.history_views()[-1].waiting == {"dba"}
     assert "…ждём" in fmt(message.history_views()[0], None)
 
 
@@ -118,7 +123,7 @@ def test_api_mcp_and_monitor(db, monkeypatch) -> None:
     user.add_user("boss", "local-test-password")
     client.post("/login", data={"username": "boss", "password": "local-test-password"})
     log = client.get("/log").text
-    assert ">ИТОГ</span>" in log and "(слушает)" in log
+    assert ">ИТОГ</span>" in log and ">слушает</span>" in log
     assert "без ответа" in log and "ждём ответ" not in log
 
 

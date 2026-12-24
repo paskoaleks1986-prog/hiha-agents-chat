@@ -9,6 +9,7 @@ import os
 import signal
 import sys
 import time
+import traceback
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -65,6 +66,7 @@ def _broker() -> Broker:
             role=os.environ.get("AGENT_ROLE"),
             runtime_session_id=os.environ.get("CLAUDE_CODE_SESSION_ID"),
             attended=_attended(),
+            keepalive=True,
         )
         atexit.register(broker.close)
     return broker
@@ -76,6 +78,9 @@ def _call(method: str, *args, **kwargs):
         return getattr(_broker(), method)(*args, **kwargs)
     except BrokerError as exc:
         raise ToolError(str(exc)) from None
+    except Exception as exc:  # вне протокола: агенту — коротко, трейс — в stderr
+        traceback.print_exc(file=sys.stderr)
+        raise ToolError(f"Broker call failed: {type(exc).__name__}") from None
 
 
 def _titles() -> dict[int, str]:

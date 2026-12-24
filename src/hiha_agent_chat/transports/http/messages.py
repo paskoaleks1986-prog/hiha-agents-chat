@@ -5,7 +5,6 @@
 """
 
 import asyncio
-from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Query, Response
@@ -25,7 +24,7 @@ from hiha_agent_chat.schemas.message import (
     TopicIn,
     TopicPatch,
 )
-from hiha_agent_chat.transports.http.params import Authed, Id, OptId
+from hiha_agent_chat.transports.http.params import Authed, Id, OptId, Since
 
 router = APIRouter(prefix="/api/v1", tags=["messages"])
 
@@ -51,9 +50,9 @@ def history(
     limit: int = Query(50, ge=1, le=500),
     after_id: OptId = None,
     before_id: OptId = None,
-    since: datetime | None = None,
+    since: Since = None,
     agent_id: str | None = None,
-    topic_id: int | None = None,
+    topic_id: OptId = None,
     archive: str | None = None,
 ):
     """Журнал писем от старых к новым (последние `limit`). agent_id — отправитель или получатель."""
@@ -70,7 +69,7 @@ def history(
 
 @router.get("/messages/tokens", response_model=TokenStats)
 def token_stats(
-    since: datetime | None = None,
+    since: Since = None,
     agent_id: str | None = None,
     topic_id: OptId = None,
     archive: str | None = None,

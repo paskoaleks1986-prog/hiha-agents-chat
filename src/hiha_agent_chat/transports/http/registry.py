@@ -56,7 +56,7 @@ def get_session(session_id: Id):
 
 @router.post("/sessions/{session_id}/heartbeat", response_model=SessionRead, dependencies=[Authed])
 def heartbeat(session_id: Id):
-    return registry.heartbeat(session_id)
+    return registry.heartbeat(session_id, ping=True)
 
 
 @router.put("/sessions/{session_id}/callback", response_model=SessionRead, dependencies=[Authed])

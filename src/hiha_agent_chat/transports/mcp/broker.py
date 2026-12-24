@@ -5,12 +5,16 @@ MCP-сервер не ходит в БД напрямую, он такой же 
 обращении) и перерегистрируется, если брокер считает её закрытой (lease истёк, пока Claude
 молчал): письма старой сессии вернутся в очередь. Инструменты и канал работают из разных
 потоков, поэтому регистрация и закрытие идут под блокировкой.
+
+С keepalive отдельный поток подтверждает, что процесс жив: тогда срок сессии короткий и убитая
+сессия быстро освобождает письма, а долго думающая не теряет их.
 """
 
 import logging
 import os
 import sys
 import threading
+import traceback
 from typing import Any
 
 import httpx
@@ -40,6 +44,7 @@ class Broker:
         cwd: str | None = None,
         attended: bool = False,
         client: httpx.Client | None = None,
+        keepalive: bool = False,
     ):
         self.agent = agent
         self.role = role or agent
@@ -57,6 +62,10 @@ class Broker:
         self.token: str | None = None
         self._lock = threading.RLock()
         self._closed = False  # после close() новую сессию не заводим
+        self.keepalive = keepalive
+        self.heartbeat_seconds = 30.0  # пока брокер не назвал свой
+        self._stop = threading.Event()
+        self._pulse: threading.Thread | None = None
 
     @staticmethod
     def _default_url() -> str:
@@ -94,7 +103,20 @@ class Broker:
             raise BrokerError(
                 body.get("detail", f"HTTP {response.status_code}"), body.get("code", "error")
             )
-        return None if response.status_code == 204 else response.json()
+        if response.status_code == 204:
+            return None
+        try:
+            return response.json()
+        except ValueError:
+            raise self._unexpected() from None
+
+    def _unexpected(self) -> BrokerError:
+        """Ответ не по протоколу (на порту не брокер, оборванное тело): подробности в stderr."""
+        traceback.print_exc(file=sys.stderr)
+        return BrokerError(
+            f"Unexpected response from {self.base_url}: is it a HiHaAgentChat broker?",
+            "bad_response",
+        )
 
     @staticmethod
     def _json(response: httpx.Response) -> dict:
@@ -134,9 +156,14 @@ class Broker:
                 "cwd": self.cwd,
                 "pid": os.getpid(),
                 "attended": self.attended,
+                "keepalive": self.keepalive,
             },
         )
-        self.session_id, self.token = started["id"], started["token"]
+        try:
+            self.session_id, self.token = started["id"], started["token"]
+        except (KeyError, TypeError):
+            raise self._unexpected() from None
+        self.heartbeat_seconds = started.get("heartbeat_seconds") or self.heartbeat_seconds
 
     def connect(self) -> None:
         """Регистрирует сессию, если её ещё нет. Повторный вызов ничего не делает."""
@@ -151,9 +178,29 @@ class Broker:
             self.connect()
         except BrokerError as exc:  # stdout занят протоколом, пишем в stderr
             print(f"hiha-agent-chat: {exc}", file=sys.stderr, flush=True)
+        if self.keepalive and self._pulse is None:
+            self._pulse = threading.Thread(target=self._beat, args=(os.getppid(),), daemon=True)
+            self._pulse.start()
+
+    def _beat(self, parent: int) -> None:
+        """Подтверждает, что процесс жив. Истёкшую сессию заменяет, не дожидаясь вызова агента."""
+        failing = False
+        while not self._stop.wait(self.heartbeat_seconds):
+            if os.getppid() != parent:  # runtime умер, а процесс остался: сессии пора истечь
+                return
+            try:
+                self._call("POST", "/sessions/{sid}/heartbeat", session=True)
+                failing = False
+            except BrokerError as exc:
+                if not failing and exc.code != "closed":  # одна строка на сбой, а не на каждый удар
+                    print(f"hiha-agent-chat heartbeat: {exc}", file=sys.stderr, flush=True)
+                failing = True
+            except Exception:  # поток не должен умирать молча
+                traceback.print_exc(file=sys.stderr)
 
     def close(self) -> None:
         """Штатный выход: сессия становится offline, её письма возвращаются в очередь."""
+        self._stop.set()
         with self._lock:
             self._closed = True
             if self.session_id is None:

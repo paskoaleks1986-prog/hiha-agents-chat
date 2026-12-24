@@ -13,6 +13,13 @@ from hiha_agent_chat.config import get_settings
 from hiha_agent_chat.errors import StorageError, to_chat_error
 
 
+def _port(value: str) -> int:
+    """С портом вне диапазона uvicorn не выходит с ошибкой, а зависает."""
+    if not (value.isascii() and value.isdigit() and len(value) <= 5 and 0 < int(value) < 65536):
+        raise argparse.ArgumentTypeError("port must be between 1 and 65535")
+    return int(value)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="hiha",
@@ -26,7 +33,7 @@ def build_parser() -> argparse.ArgumentParser:
     server_commands = server.add_subparsers(dest="server_command")
     start = server_commands.add_parser("start", help="Start the local server")
     start.add_argument("--host", default=None, help="Override bind host")
-    start.add_argument("--port", type=int, default=None, help="Override bind port")
+    start.add_argument("--port", type=_port, default=None, help="Override bind port")
     db = sub.add_parser("db", help="Manage the database")
     db_commands = db.add_subparsers(dest="db_command")
     db_commands.add_parser("create", help="Create the database and tables")

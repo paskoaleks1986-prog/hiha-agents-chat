@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from functools import partial
 from typing import Protocol
 
+from hiha_agent_chat.cli.chat import id_arg
 from hiha_agent_chat.clock import to_local, utcnow
 from hiha_agent_chat.schemas.cli import MessageOut as Message
 from hiha_agent_chat.textsafe import block
@@ -57,10 +58,10 @@ def run(fetch: Fetch, argv: list[str] | None = None) -> None:
     p.add_argument("-n", type=int, help="сколько последних писем (по умолчанию 10)")
     p.add_argument("--days", type=int, help="за сколько дней")
     p.add_argument("--agent", help="только этот агент")
-    p.add_argument("-t", "--topic", type=int, help="одна тема целиком, по порядку")
+    p.add_argument("-t", "--topic", type=id_arg, help="одна тема целиком, по порядку")
     p.add_argument("--archive", help="читать из архива (имя из `db archive list`)")
     p.add_argument("--full", action="store_true", help="не обрезать текст")
-    p.add_argument("--before", type=int, help="письма старше этого id")
+    p.add_argument("--before", type=id_arg, help="письма старше этого id")
     p.add_argument("-f", "--follow", action="store_true", help="ждать новые")
     args = p.parse_args(argv)
     if args.archive and args.follow:

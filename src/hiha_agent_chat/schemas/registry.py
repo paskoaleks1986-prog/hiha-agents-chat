@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, Field, computed_field, field_validator
 
 from hiha_agent_chat.models.enums import SessionStatus
-from hiha_agent_chat.schemas.base import ReadModel, UtcDatetime
+from hiha_agent_chat.schemas.base import MAX_ID, ReadModel, UtcDatetime
 from hiha_agent_chat.textsafe import has_control
 
 # колбэки шлём только на эту машину: брокер не должен ходить по произвольным адресам
@@ -33,8 +33,9 @@ class SessionIn(BaseModel):
         default=None, max_length=256
     )  # id сессии во внешнем runtime (Claude Code и т.п.)
     cwd: str | None = Field(default=None, max_length=4096)
-    pid: int | None = Field(default=None, ge=1)
+    pid: int | None = Field(default=None, ge=1, le=MAX_ID)
     attended: bool = False  # с этой сессией работает человек (см. SessionView)
+    keepalive: bool = False  # клиент обязуется слать heartbeat (см. SessionStarted)
 
 
 class CallbackIn(BaseModel):
@@ -82,9 +83,11 @@ class SessionView(SessionRead):
     """Сессия для человека (монитор, CLI). В API и MCP не отдаётся: агентам метка не видна."""
 
     attended: bool
+    keepalive: bool
 
 
 class SessionStarted(SessionRead):
     """Ответ на регистрацию сессии: токен показывается один раз, в БД лежит только его хеш."""
 
     token: str
+    heartbeat_seconds: float | None = None  # как часто слать heartbeat (только для keepalive)

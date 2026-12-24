@@ -60,6 +60,8 @@ class AgentSession(Base):
     # сессия, где с агентом работает человек. Задаётся при регистрации и не меняется, поэтому
     # пометка письма берётся отсюда. Только для глаз человека: агентам не отдаётся
     attended: Mapped[bool] = mapped_column(default=False, server_default=false())
+    # клиент сам подтверждает, что жив (heartbeat): срок короткий, удержание письма его не растит
+    keepalive: Mapped[bool] = mapped_column(default=False, server_default=false())
     started_at: Mapped[datetime]
     last_activity_at: Mapped[datetime]
     lease_expires_at: Mapped[datetime]  # после этого момента сессия считается offline

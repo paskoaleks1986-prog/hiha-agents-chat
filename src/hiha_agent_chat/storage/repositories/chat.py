@@ -682,7 +682,9 @@ def fetch_views(
             )
     topic_ids = sorted({m.topic_id for m in messages})
     spoke: dict[tuple[int, int], datetime] = {}  # (тема, сессия) -> когда писала последний раз
-    topic_state: dict[int, tuple[str, int | None]] = {}
+    topic_state: dict[int, tuple[str, int | None, str]] = {}
+    reply_ids = sorted({m.reply_to for m in messages if m.reply_to})
+    asked: dict[int, str] = {}  # письмо, на которое отвечают -> чьё оно
     with sessions() as db:
         for start in range(0, len(topic_ids), 500):
             chunk = topic_ids[start : start + 500]
@@ -692,16 +694,26 @@ def fetch_views(
                 .group_by(Message.topic_id, Message.sender_session_id)
             ):
                 spoke[tid, sid] = last.replace(tzinfo=UTC)
-            for tid, status, closing in db.execute(
-                select(Topic.id, Topic.status, Topic.closing_message_id).where(Topic.id.in_(chunk))
+            for tid, status, closing, opener in db.execute(
+                select(Topic.id, Topic.status, Topic.closing_message_id, Topic.opened_by).where(
+                    Topic.id.in_(chunk)
+                )
             ):
-                topic_state[tid] = (status, closing)
+                topic_state[tid] = (status, closing, opener)
+        for start in range(0, len(reply_ids), 500):
+            chunk = reply_ids[start : start + 500]
+            rows = db.execute(select(Message.id, Message.sender_id).where(Message.id.in_(chunk)))
+            asked.update((mid, sender) for mid, sender in rows)
 
     def unanswered(m: MessageOut) -> frozenset[str]:
+        # ответ, вернувшийся автору темы, ответа не требует: автор закроет тему итогом
+        opener = topic_state[m.topic_id][2]
+        answered_to = opener if asked.get(m.reply_to) == opener else None
         return frozenset(
             r.agent_id
             for r in m.recipients
             if r.need_answer
+            and r.agent_id != answered_to
             and (
                 r.read_at is None
                 or spoke.get((m.topic_id, r.session_id), r.read_at - timedelta(1)) < r.read_at
