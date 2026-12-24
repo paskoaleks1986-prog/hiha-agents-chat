@@ -14,7 +14,7 @@ from hiha_agent_chat.core import archive as archives
 from hiha_agent_chat.core import notify, registry
 from hiha_agent_chat.models import TopicPriority, TopicStatus
 from hiha_agent_chat.schemas.cli import MessageOut, MessageView, TopicOut, TopicView
-from hiha_agent_chat.schemas.message import DeliveryOut, TokenStats
+from hiha_agent_chat.schemas.message import AgentContext, DeliveryOut, TokenStats
 from hiha_agent_chat.storage.repositories import chat
 
 
@@ -179,6 +179,24 @@ def full_topics(topic_ids: list[int]) -> set[int]:
 
 
 # --- чтение без сессии (журнал, список тем) ---
+
+CONTEXT_TOPICS = 10  # столько тем уходит в стартовый контекст; остальные видны числом
+
+
+def agent_context(agent_id: str) -> AgentContext:
+    """Стартовый контекст роли: её активные темы без текстов писем.
+
+    Только читает: lease не продлевает и писем не закрепляет, поэтому вызывать можно без сессии.
+    """
+    agent = registry.get_agent(agent_id)
+    total, topics = chat.role_topics(agent_id, CONTEXT_TOPICS)
+    return AgentContext(
+        agent_id=agent.id,
+        role=agent.role,
+        online_sessions=len(registry.list_online_sessions(agent_id)),
+        topics_total=total,
+        topics=topics,
+    )
 
 
 def _source(archive: str | None) -> dict:

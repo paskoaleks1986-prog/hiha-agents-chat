@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field, model_validator
 
 from hiha_agent_chat.models import TopicPriority, TopicStatus
-from hiha_agent_chat.schemas.base import MAX_ID
+from hiha_agent_chat.schemas.base import MAX_ID, UtcDatetime
 from hiha_agent_chat.schemas.cli import MessageOut
 
 
@@ -88,6 +88,31 @@ class PendingOut(BaseModel):
     topic_id: int
     count: int
     full: bool = False  # тема набрала лимит: новых ответов не будет, её пора закрывать
+
+
+class ContextTopic(BaseModel):
+    """Активная тема роли в стартовом контексте: только счётчики, текстов писем нет."""
+
+    id: int
+    title: str
+    status: str
+    priority: str
+    opened_by: str
+    messages: int
+    last_message_id: int | None = None
+    last_message_at: UtcDatetime | None = None
+    last_sender_id: str | None = None
+    waiting: int  # письма темы, где от роли ждут ответ и их ещё никто не взял
+
+
+class AgentContext(BaseModel):
+    """Что роль ведёт сейчас: для сессии, которая только что стартовала или потеряла контекст."""
+
+    agent_id: str
+    role: str
+    online_sessions: int
+    topics_total: int  # активных тем у роли всего; в `topics` — не больше предела
+    topics: list[ContextTopic]
 
 
 class ArchiveOut(BaseModel):

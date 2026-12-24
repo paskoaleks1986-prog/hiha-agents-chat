@@ -642,6 +642,77 @@ def full_topics(topic_ids: Sequence[int], limit: int) -> set[int]:
     return full
 
 
+def role_topics(role: str, limit: int) -> tuple[int, list[dict]]:
+    """Активные темы роли: (сколько всего, первые `limit`). Только читает.
+
+    Тема относится к роли, если роль её открыла, писала в неё или была получателем (слушателем
+    тоже). Сначала super, затем по свежести последнего письма.
+    """
+    wrote = select(Message.id).where(Message.topic_id == Topic.id, Message.sender_id == role)
+    got = (
+        select(Recipient.message_id)
+        .join(Message, Message.id == Recipient.message_id)
+        .where(Message.topic_id == Topic.id, Recipient.agent_id == role)
+    )
+    mine = and_(
+        Topic.status.in_(TOPIC_ACTIVE_STATUSES),
+        or_(Topic.opened_by == role, wrote.exists(), got.exists()),
+    )
+    last = select(func.max(Message.id)).where(Message.topic_id == Topic.id).scalar_subquery()
+    with SyncSessionFactory() as db:
+        total = db.scalar(select(func.count(Topic.id)).where(mine))
+        rows = db.execute(
+            select(Topic, last)
+            .where(mine)
+            .order_by(
+                case((Topic.priority == TopicPriority.SUPER, 0), else_=1),
+                func.coalesce(last, 0).desc(),
+                Topic.id.desc(),
+            )
+            .limit(limit)
+        ).all()
+        ids = [t.id for t, _ in rows]
+        counts = dict(
+            db.execute(
+                select(Message.topic_id, func.count(Message.id))
+                .where(Message.topic_id.in_(ids))
+                .group_by(Message.topic_id)
+            ).all()
+        )
+        lasts = {
+            m.id: m
+            for m in db.scalars(select(Message).where(Message.id.in_([i for _, i in rows if i])))
+        }
+        waiting = dict(
+            db.execute(
+                select(Message.topic_id, func.count(Recipient.message_id))
+                .join(Recipient, Recipient.message_id == Message.id)
+                .where(
+                    Message.topic_id.in_(ids),
+                    Recipient.agent_id == role,
+                    Recipient.need_answer,
+                    Recipient.read_at.is_(None),
+                )
+                .group_by(Message.topic_id)
+            ).all()
+        )
+        return total, [
+            dict(
+                id=t.id,
+                title=t.title,
+                status=t.status,
+                priority=t.priority,
+                opened_by=t.opened_by,
+                messages=counts.get(t.id, 0),
+                last_message_id=last_id,
+                last_message_at=lasts[last_id].created_at if last_id else None,
+                last_sender_id=lasts[last_id].sender_id if last_id else None,
+                waiting=waiting.get(t.id, 0),
+            )
+            for t, last_id in rows
+        ]
+
+
 # --- просмотр ---
 
 

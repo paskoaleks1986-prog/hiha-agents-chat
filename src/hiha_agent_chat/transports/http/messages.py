@@ -14,6 +14,7 @@ from hiha_agent_chat.core import message
 from hiha_agent_chat.models import TopicStatus
 from hiha_agent_chat.schemas.cli import MessageOut, TopicOut
 from hiha_agent_chat.schemas.message import (
+    AgentContext,
     ArchiveOut,
     CloseIn,
     MessageIn,
@@ -33,6 +34,12 @@ router = APIRouter(prefix="/api/v1", tags=["messages"])
 def list_archives():
     """Архивы этой базы, свежие сверху. Имя передаётся в `?archive=` на чтении."""
     return [ArchiveOut(name=a.name, size=a.size) for a in archives.list_archives()]
+
+
+@router.get("/agents/{agent_id}/context", response_model=AgentContext)
+def agent_context(agent_id: str):
+    """Активные темы роли для стартового контекста сессии. Только чтение, текстов писем нет."""
+    return message.agent_context(agent_id)
 
 
 @router.get("/topics", response_model=list[TopicOut])
