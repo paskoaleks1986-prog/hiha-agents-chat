@@ -23,6 +23,7 @@ class SessionIn(BaseModel):
     runtime_session_id: str | None = None  # id сессии во внешнем runtime (Claude Code и т.п.)
     cwd: str | None = Field(default=None, max_length=4096)
     pid: int | None = Field(default=None, ge=1)
+    attended: bool = False  # с этой сессией работает человек (см. SessionView)
 
 
 class CallbackIn(BaseModel):
@@ -64,6 +65,12 @@ class SessionRead(ReadModel):
     def status(self) -> str:
         alive = self.ended_at is None and self.lease_expires_at > datetime.now(UTC)
         return SessionStatus.ONLINE if alive else SessionStatus.OFFLINE
+
+
+class SessionView(SessionRead):
+    """Сессия для человека (монитор, CLI). В API и MCP не отдаётся: агентам метка не видна."""
+
+    attended: bool
 
 
 class SessionStarted(SessionRead):

@@ -35,3 +35,15 @@ class TopicOut(ReadModel):
     opened_by: str
     created_at: UtcDatetime
     closed_at: UtcDatetime | None = None
+
+
+# --- для человека (монитор, CLI). Агентам (API, MCP) эти поля не отдаются ---
+
+
+class MessageView(MessageOut):
+    attended: bool = False  # отправлено из attended-сессии
+    attended_sessions: frozenset[int] = frozenset()  # какие из получателей — attended
+
+
+class TopicView(TopicOut):
+    attended: bool

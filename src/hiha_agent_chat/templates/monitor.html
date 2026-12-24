@@ -12,6 +12,9 @@
   td { padding: 0 10px 0 0 }
   tr.offline { color: #999 }
   .sum { color: #555; margin: 0 0 8px }
+  .user { background: #d6006c; color: #fff; font-weight: bold; border-radius: 3px; padding: 0 5px; margin-left: 4px }
+  .msg.attended { border-left: 5px solid #d6006c; background: #fff0f7 }
+  tr.attended td { background: #fff0f7 }
 </style>
 
 <form method="get" action="/">
@@ -27,7 +30,7 @@
   <input type="hidden" name="archive" value="{{ archive }}">
   <select name="topic">
     <option value="">все темы</option>
-    {% for t in topics %}<option value="{{ t.id }}">{{ "! " if t.priority == "super" }}{{ t.title }} ({{ t.status }})</option>{% endfor %}
+    {% for t in topics %}<option value="{{ t.id }}">{{ "[USER] " if t.attended }}{{ "! " if t.priority == "super" }}{{ t.title }} ({{ t.status }})</option>{% endfor %}
   </select>
   <select name="agent">
     <option value="">все агенты</option>

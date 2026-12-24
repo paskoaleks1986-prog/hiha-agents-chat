@@ -81,9 +81,10 @@ def dispatch(args) -> bool:
     match args.command:
         case "topic":
             if args.topic_command == "list":
-                for t in message.list_topics(args.archive):
+                for t in message.topic_views(args.archive):
+                    tag = "  [USER]" if t.attended else ""
                     print(
-                        f"#{t.id}  {t.status}  {t.priority}  {t.title}  (opened by {t.opened_by})"
+                        f"#{t.id}  {t.status}  {t.priority}  {t.title}  (opened by {t.opened_by}){tag}"
                     )
             elif args.topic_command == "open":
                 topic_id = message.open_topic(

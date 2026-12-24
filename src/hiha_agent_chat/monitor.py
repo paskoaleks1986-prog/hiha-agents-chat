@@ -91,7 +91,7 @@ def index(request: Request, archive: str = ""):
         request,
         "monitor.html",
         {
-            "topics": message.list_topics(archive or None),
+            "topics": message.topic_views(archive or None),
             "agents": registry.list_agents(),
             "archive": archive,
             "archives": archives.list_archives(),
@@ -102,7 +102,8 @@ def index(request: Request, archive: str = ""):
 @router.get("/topics", dependencies=[Depends(require_user)])
 def open_topics(request: Request):
     """Фрагмент: незавершённые темы с кнопкой закрытия и заполненность базы."""
-    rows = [t for t in message.list_topics() if t.status not in ("resolved", "closed")]
+    rows = [t for t in message.topic_views() if t.status not in ("resolved", "closed")]
+    rows.sort(key=lambda t: not t.attended)  # темы пользователя сверху, порядок внутри прежний
     return templates.TemplateResponse(
         request, "topics.html", {"topics": rows, "fill": archives.status()}
     )
@@ -121,7 +122,7 @@ def close_topic(request: Request, topic_id: int):
 @router.get("/sessions", dependencies=[Depends(require_user)])
 def sessions(request: Request):
     """Фрагмент со списком сессий: живые сверху, затем недавние закрытые."""
-    rows = sorted(registry.list_sessions(), key=lambda s: (s.status != "online", -s.id))[:30]
+    rows = registry.top_sessions()
     return templates.TemplateResponse(request, "sessions.html", {"sessions": rows})
 
 
@@ -133,13 +134,13 @@ def log(request: Request, topic: str = "", agent: str = "", days: str = "", arch
         "agent_id": agent or None,
         "since": utcnow() - timedelta(days=n) if (n := _number("days", days, 3650)) else None,
     }
-    messages = message.history(200, source, **filters)
+    messages = message.history_views(200, source, **filters)
     return templates.TemplateResponse(
         request,
         "log.html",
         {
             "rows": message.as_tree(messages, newest_first=True),
-            "topics": {t.id: t for t in message.list_topics(source)},
+            "topics": {t.id: t for t in message.topic_views(source)},
             "shown": message.token_stats(
                 source, **filters
             ),  # по фильтру, а не только последние 200

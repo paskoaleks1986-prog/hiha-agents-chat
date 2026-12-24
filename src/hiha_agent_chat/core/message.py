@@ -13,7 +13,7 @@ from hiha_agent_chat.config import get_settings
 from hiha_agent_chat.core import archive as archives
 from hiha_agent_chat.core import notify, registry
 from hiha_agent_chat.models import TopicPriority, TopicStatus
-from hiha_agent_chat.schemas.cli import MessageOut, TopicOut
+from hiha_agent_chat.schemas.cli import MessageOut, MessageView, TopicOut, TopicView
 from hiha_agent_chat.schemas.message import DeliveryOut, TokenStats
 from hiha_agent_chat.storage.repositories import chat
 
@@ -29,7 +29,7 @@ def _limit() -> int:
 def open_topic(session_id: int, title: str, priority: TopicPriority = TopicPriority.NORMAL) -> int:
     """Тему открывает роль сессии; потом только она может менять её статус."""
     role = registry.heartbeat(session_id).agent_id
-    return chat.create_topic(title, opened_by=role, priority=priority)
+    return chat.create_topic(title, opened_by=role, priority=priority, session_id=session_id)
 
 
 def set_topic_status(session_id: int, topic_id: int, status: TopicStatus) -> None:
@@ -149,6 +149,17 @@ def _utc_since(filters: dict) -> dict:
 def history(limit: int | None = 50, archive: str | None = None, **filters) -> list[MessageOut]:
     """Журнал писем от старых к новым. filters: after_id, before_id, since, agent_id, topic_id."""
     return chat.fetch(limit=limit, **_source(archive), **_utc_since(filters))
+
+
+def history_views(
+    limit: int | None = 50, archive: str | None = None, **filters
+) -> list[MessageView]:
+    """Журнал для человека (монитор, CLI) с пометками attended."""
+    return chat.fetch_views(limit=limit, **_source(archive), **_utc_since(filters))
+
+
+def topic_views(archive: str | None = None) -> list[TopicView]:
+    return chat.topic_views(**_source(archive))
 
 
 def token_stats(archive: str | None = None, **filters) -> TokenStats:

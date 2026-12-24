@@ -25,7 +25,7 @@ from hiha_agent_chat.models.enums import (
     TopicPriority,
     TopicStatus,
 )
-from hiha_agent_chat.schemas.cli import MessageOut, TopicOut
+from hiha_agent_chat.schemas.cli import MessageOut, MessageView, TopicOut, TopicView
 from hiha_agent_chat.tokens import estimate_tokens
 
 DEFAULT_HOLD = timedelta(hours=1)  # реальное значение приходит из настроек через core.message
@@ -35,13 +35,24 @@ _LOAD = (selectinload(Message.recipients), selectinload(Message.attachments))
 # --- темы ---
 
 
-def create_topic(title: str, opened_by: str, priority: TopicPriority = TopicPriority.NORMAL) -> int:
+def create_topic(
+    title: str,
+    opened_by: str,
+    priority: TopicPriority = TopicPriority.NORMAL,
+    session_id: int | None = None,
+) -> int:
     if not title.strip():
         raise Invalid("Topic title must not be empty")
     with SyncSessionFactory.begin() as db:
         if db.get(Agent, opened_by) is None:
             raise NotFound(f"Agent {opened_by!r} not found")
-        topic = Topic(title=title, opened_by=opened_by, priority=priority)
+        session = db.get(AgentSession, session_id) if session_id else None
+        topic = Topic(
+            title=title,
+            opened_by=opened_by,
+            priority=priority,
+            attended=bool(session and session.attended),
+        )
         db.add(topic)
         db.flush()
         return topic.id
@@ -110,6 +121,13 @@ def topics(sessions=SyncSessionFactory) -> list[TopicOut]:
     with sessions() as db:
         return [
             TopicOut.model_validate(t) for t in db.scalars(select(Topic).order_by(Topic.id.desc()))
+        ]
+
+
+def topic_views(sessions=SyncSessionFactory) -> list[TopicView]:
+    with sessions() as db:
+        return [
+            TopicView.model_validate(t) for t in db.scalars(select(Topic).order_by(Topic.id.desc()))
         ]
 
 
@@ -397,6 +415,34 @@ def fetch(*, limit: int | None = None, sessions=SyncSessionFactory, **filters) -
     with sessions() as db:
         rows = db.scalars(q.order_by(Message.id.desc()).limit(limit)).all()
         return [MessageOut.model_validate(m) for m in reversed(rows)]
+
+
+def fetch_views(
+    *, limit: int | None = None, sessions=SyncSessionFactory, **filters
+) -> list[MessageView]:
+    """Тот же журнал с пометками для человека: один дополнительный запрос на всю выборку."""
+    messages = fetch(limit=limit, sessions=sessions, **filters)
+    involved = {m.sender_session_id for m in messages}
+    involved |= {r.session_id for m in messages for r in m.recipients if r.session_id}
+    ids = sorted(involved)
+    attended: set[int] = set()
+    with sessions() as db:
+        for start in range(0, len(ids), 500):  # у SQLite есть предел параметров запроса
+            attended.update(
+                db.scalars(
+                    select(AgentSession.id).where(
+                        AgentSession.id.in_(ids[start : start + 500]), AgentSession.attended
+                    )
+                )
+            )
+    return [
+        MessageView(
+            **dict(m),
+            attended=m.sender_session_id in attended,
+            attended_sessions=frozenset(r.session_id for r in m.recipients) & attended,
+        )
+        for m in messages
+    ]
 
 
 def token_stats(sessions=SyncSessionFactory, **filters) -> tuple[int, int]:

@@ -38,12 +38,14 @@ class Broker:
         role: str | None = None,
         runtime_session_id: str | None = None,
         cwd: str | None = None,
+        attended: bool = False,
         client: httpx.Client | None = None,
     ):
         self.agent = agent
         self.role = role or agent
         self.role_given = bool(role)  # заданную роль обновляем и у существующего агента
         self.runtime_session_id = runtime_session_id
+        self.attended = attended  # переживает перерегистрацию: задан процессу, а не сессии
         self.cwd = cwd or os.getcwd()
         self.base_url = os.environ.get("HIHA_BROKER_URL") or self._default_url()
         self.client = client or httpx.Client(base_url=self.base_url, timeout=5)
@@ -127,6 +129,7 @@ class Broker:
                 "runtime_session_id": self.runtime_session_id,
                 "cwd": self.cwd,
                 "pid": os.getpid(),
+                "attended": self.attended,
             },
         )
         self.session_id, self.token = started["id"], started["token"]

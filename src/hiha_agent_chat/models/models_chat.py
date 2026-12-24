@@ -2,12 +2,14 @@
 from datetime import datetime
 
 # import engine
-from sqlalchemy import (  # type: ignore
+from sqlalchemy import (
+    # type: ignore
     CheckConstraint,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
     UniqueConstraint,
+    false,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship  # type: ignore
 
@@ -54,6 +56,9 @@ class AgentSession(Base):
     token_hash: Mapped[str | None]  # sha256 токена сессии; сам токен хранится только у клиента
     callback_url: Mapped[str | None]  # куда стучать о новых письмах; пусто — только опрос
     pid: Mapped[int | None]  # только справочно: online определяется статусом и lease
+    # сессия, где с агентом работает человек. Задаётся при регистрации и не меняется, поэтому
+    # пометка письма берётся отсюда. Только для глаз человека: агентам не отдаётся
+    attended: Mapped[bool] = mapped_column(default=False, server_default=false())
     started_at: Mapped[datetime]
     last_activity_at: Mapped[datetime]
     lease_expires_at: Mapped[datetime]  # после этого момента сессия считается offline
@@ -82,6 +87,8 @@ class Topic(Base):
     priority: Mapped[str] = mapped_column(default=TopicPriority.NORMAL)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     closed_at: Mapped[datetime | None]
+    # открыта из attended-сессии. Хранится здесь: у темы записана роль автора, а не сессия
+    attended: Mapped[bool] = mapped_column(default=False, server_default=false())
 
 
 class Message(Base):

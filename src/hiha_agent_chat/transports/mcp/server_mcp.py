@@ -39,6 +39,16 @@ mcp = MCPServer(
 broker: Broker | None = None  # создаётся при старте; тесты подставляют свой
 
 
+def _attended() -> bool:
+    """HIHA_ATTENDED: с этой сессией работает человек. Пусто — нет; опечатка — ошибка."""
+    value = os.environ.get("HIHA_ATTENDED", "").strip().lower()
+    if value in ("", "0", "false", "no", "off"):
+        return False
+    if value in ("1", "true", "yes", "on"):
+        return True
+    raise ToolError(f"HIHA_ATTENDED must be true or false, not {value!r}")
+
+
 def _broker() -> Broker:
     global broker
     if broker is None:
@@ -49,6 +59,7 @@ def _broker() -> Broker:
             name,
             role=os.environ.get("AGENT_ROLE"),
             runtime_session_id=os.environ.get("CLAUDE_CODE_SESSION_ID"),
+            attended=_attended(),
         )
         atexit.register(broker.close)
     return broker
@@ -248,6 +259,10 @@ def startup() -> None:
     """Общий старт обоих режимов: проверка AGENT_NAME, обработчик сигнала, регистрация."""
     if not os.environ.get("AGENT_NAME"):
         sys.exit("hiha-agent-chat: AGENT_NAME is not set")
+    try:
+        _attended()  # опечатку в переменной показываем при запуске, а не на первом вызове
+    except ToolError as exc:
+        sys.exit(f"hiha-agent-chat: {exc}")
     signal.signal(signal.SIGTERM, _terminate)
     _broker().start()
 

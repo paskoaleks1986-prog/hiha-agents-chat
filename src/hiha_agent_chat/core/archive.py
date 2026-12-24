@@ -12,6 +12,7 @@ from pathlib import Path
 
 from hiha_agent_chat.clock import utcnow
 from hiha_agent_chat.config import get_settings
+from hiha_agent_chat.db import archive_compat
 from hiha_agent_chat.db.readonly import readonly_sessions
 from hiha_agent_chat.errors import NotFound, StorageError, log
 from hiha_agent_chat.storage.repositories import archive as repo
@@ -79,7 +80,8 @@ def sessions_of(name: str):
     wanted = name if name.endswith(".db") else f"{name}.db"
     if wanted not in {a.name for a in list_archives()}:
         raise NotFound(f"Archive {name!r} not found")
-    return readonly_sessions(get_settings().storage.resolved_archive_dir / wanted)
+    path = get_settings().storage.resolved_archive_dir / wanted
+    return readonly_sessions(archive_compat.readable(path))
 
 
 STALE_SECONDS = 3600  # недописанная копия старше этого — остаток убитого процесса
