@@ -13,8 +13,6 @@ import pytest
 from hiha_agent_chat.transports.mcp import server_mcp
 from hiha_agent_chat.transports.mcp.claude import channel
 
-TITLES = {1: "Отчёты", 2: "Индексы"}
-
 
 @pytest.fixture(autouse=True)
 def no_pauses(monkeypatch):
@@ -29,9 +27,8 @@ def _state(topic_id: int = 1, count: int = 1, **extra) -> dict:
 class Script:
     """Брокер по сценарию: каждый wait() — следующий шаг (состояние, исключение или функция)."""
 
-    def __init__(self, steps, scope, titles=None):
+    def __init__(self, steps, scope):
         self.steps, self.scope, self.calls = list(steps), scope, 0
-        self.titles = titles or (lambda: [{"id": i, "title": t} for i, t in TITLES.items()])
 
     def wait(self):
         self.calls += 1
@@ -44,7 +41,7 @@ class Script:
         return step() if callable(step) else step
 
     def topics(self):
-        return self.titles()
+        raise AssertionError("the channel must not read topic titles")
 
 
 def _sent(receive) -> list:
@@ -56,7 +53,7 @@ def _sent(receive) -> list:
             return messages
 
 
-def _ring(monkeypatch, steps, titles=None) -> list:
+def _ring(monkeypatch, steps) -> list:
     """Прогоняет ring() по сценарию и возвращает отправленные уведомления."""
 
     async def main():
@@ -65,7 +62,7 @@ def _ring(monkeypatch, steps, titles=None) -> list:
         channel.ready.set()
         with anyio.fail_after(10):  # зависший цикл — это провал теста, а не вечное ожидание
             with anyio.CancelScope() as scope:
-                broker = Script(steps, scope, titles)
+                broker = Script(steps, scope)
                 monkeypatch.setattr(server_mcp, "_broker", lambda: broker)
                 await channel.ring(send)
         return _sent(receive)
@@ -106,7 +103,7 @@ def test_a_queue_that_emptied_and_filled_is_announced_again(monkeypatch) -> None
 def test_a_second_topic_is_announced_with_both(monkeypatch) -> None:
     sent = _ring(monkeypatch, [[_state(1)], [_state(1), _state(2)]])
     assert len(sent) == 2
-    assert sent[1].params["content"] == "New mail: Отчёты — 1, Индексы — 1. Call inbox."
+    assert sent[1].params["content"] == "New mail: 2 messages in topics #1, #2. Call inbox."
 
 
 def test_any_change_of_the_queue_state_rings(monkeypatch) -> None:
@@ -126,7 +123,7 @@ def test_the_notification_has_the_claude_channel_shape(monkeypatch) -> None:
     (sent,) = _ring(monkeypatch, [pending])
     assert sent.method == "notifications/claude/channel"
     assert sent.params == {
-        "content": channel.new_mail_text(pending, TITLES),
+        "content": channel.new_mail_text(pending),
         "meta": channel.new_mail_meta(pending),
     }
     # ключ не из букв, цифр и подчёркивания Claude Code молча отбрасывает
@@ -134,10 +131,49 @@ def test_the_notification_has_the_claude_channel_shape(monkeypatch) -> None:
         assert re.fullmatch(r"[A-Za-z0-9_]+", key) and isinstance(value, str)
 
 
-def test_text_names_the_topics_and_counts() -> None:
-    assert channel.new_mail_text([{"topic_id": 3, "count": 2}], {3: "Задача"}) == (
-        "New mail: Задача — 2. Call inbox."
+def test_text_names_topic_numbers_and_never_titles() -> None:
+    """Название темы пишет другой агент, а событие канала модель читает как просьбу пользователя."""
+    assert channel.new_mail_text([_state(3, 1)]) == "New mail: 1 message in topic #3. Call inbox."
+    assert channel.new_mail_text([_state(3, 2), _state(5, 1)]) == (
+        "New mail: 3 messages in topics #3, #5. Call inbox."
     )
+
+
+def test_many_topics_are_cut_newest_first() -> None:
+    pending = [_state(i, 2, last_message_id=i * 10) for i in range(1, 9)]
+    assert channel.new_mail_text(pending) == (
+        "New mail: 16 messages in topics #8, #7, #6, #5, #4 and 3 more. Call inbox."
+    )
+    assert channel.new_mail_meta(pending) == {"letters": "16", "topic_ids": "8,7,6,5,4"}
+
+
+def _delays(monkeypatch, steps) -> list:
+    """Паузы цикла после каждого шага сценария."""
+    seen: list[float] = []
+    real_sleep = anyio.sleep
+
+    async def record(seconds):
+        seen.append(seconds)
+        await real_sleep(0)
+
+    monkeypatch.setattr(channel, "REPEAT_SECONDS", 2)
+    monkeypatch.setattr(channel.anyio, "sleep", record)
+    _ring(monkeypatch, steps)
+    return seen[: len(steps)]
+
+
+def test_polling_slows_down_while_the_same_letters_wait(monkeypatch) -> None:
+    assert _delays(monkeypatch, [[_state()]] * 6) == [2, 4, 8, 10, 10, 10]
+
+
+def test_any_news_brings_the_fast_polling_back(monkeypatch) -> None:
+    steps = [[_state()], [_state()], [_state(count=2)], [_state(count=2)]]
+    assert _delays(monkeypatch, steps) == [2, 4, 2, 4]
+
+
+def test_an_empty_queue_never_slows_the_channel_down(monkeypatch) -> None:
+    """Пустой ответ long-poll — не «всё по-прежнему»: следующее письмо не должно ждать паузу."""
+    assert _delays(monkeypatch, [None, None, None, [_state()], None, None]) == [2] * 6
 
 
 def test_channel_meta_has_only_strings() -> None:
@@ -179,7 +215,7 @@ def test_a_new_letter_behind_the_same_count_is_announced(agents, monkeypatch, ca
         seen.append(tester.wait(timeout=1))
         return seen[-1]
 
-    sent = _ring(monkeypatch, [first_letter, second_letter_behind_the_first], titles=tester.topics)
+    sent = _ring(monkeypatch, [first_letter, second_letter_behind_the_first])
     # ring() глотает исключения шагов, поэтому предпосылки проверяем здесь и не через assert:
     # сломанный сценарий не должен сойти за ожидаемый провал D1
     counts = [[p["count"] for p in state or []] for state in seen]

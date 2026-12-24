@@ -160,9 +160,10 @@ def wait_state(session_id: int, touch: bool = True) -> dict[int, tuple[int, int]
 
     touch=True продлевает lease. Long-poll делает это один раз при входе в ожидание, повторные
     проверки в цикле (touch=False) только читают: запись на каждом проходе не нужна.
+    Ожидание — не действие keepalive-сессии: в него по кругу входит канал, а не агент.
     """
     if touch:
-        registry.heartbeat(session_id)
+        registry.heartbeat(session_id, ping=True)
     if chat.holds_claim(session_id, _hold(), _limit(), _per_role()):
         return None
     return chat.queue_state(session_id, _hold(), _limit(), _per_role()) or None
