@@ -6,7 +6,9 @@ HiHaAgentChat provides a shared communication layer for multiple agent sessions 
 
 HiHaAgentChat is communication infrastructure. It is **not** an AI workflow engine and does not orchestrate an agent's reasoning.
 
-**Status:** early scaffold. The starter provides project metadata, configuration loading, a minimal HTTP health endpoint and CLI. Messaging, persistence and MCP integration are planned, not yet implemented.
+**Status (Sprint 1):** the Agent Registry is implemented — agents, multiple sessions per agent, heartbeat with a lease, graceful unregister and lease expiry — on SQLite (WAL) with Alembic migrations. It is available over HTTP (`/api/v1`) and the CLI (`agent`, `session`). Also present: a local web monitor, `log`/`user` CLI commands and `/health`. Delivery (ACK/retry), wake-up and the MCP transport are planned, not finished. Details: [docs/architecture.md](docs/architecture.md).
+
+The database is created automatically on `server start` (default file `~/.hiha-agent-chat/db_hiha.db`, override with `HIHA_STORAGE__PATH`; a relative path is resolved from the current directory).
 
 ## Architecture at a glance
 
@@ -67,7 +69,6 @@ python -m pip install --upgrade pip
 pip install -e ".[dev]"
 
 cp .env.example .env
-cp config.example.yaml config.yaml
 
 hiha_agent_chat --help
 hiha_agent_chat server start
@@ -95,13 +96,14 @@ ruff format --check .
 
 ## Configuration
 
-Environment variables use the `HIHA_AGENT_CHAT_` prefix. See `.env.example` and `config.example.yaml`.
+Settings are read from environment variables and the `.env` file (see `.env.example`, every variable is commented there). Prefix `HIHA_`, nesting via `__`.
 
-Currently active:
-- `HIHA_AGENT_CHAT_HOST`
-- `HIHA_AGENT_CHAT_PORT`
+- `HIHA_SERVER__HOST`, `HIHA_SERVER__PORT` — HTTP server bind address.
+- `HIHA_STORAGE__BACKEND`, `HIHA_STORAGE__PATH`, `HIHA_STORAGE__WAL` — database.
+- `HIHA_REGISTRY__HEARTBEAT_INTERVAL_SECONDS` (30), `HIHA_REGISTRY__SESSION_LEASE_SECONDS` (120) — session lease.
+- `HIHA_SECRET_KEY` — signs monitor session cookies.
 
-`HIHA_AGENT_CHAT_LOG_LEVEL` and the database URL are reserved for upcoming implementation. The YAML file documents target settings; not every setting is active yet.
+Priority: real environment > `.env` > defaults in code.
 
 ## Project files
 
@@ -134,7 +136,9 @@ HiHaAgentChat предоставляет общий коммуникационн
 
 HiHaAgentChat — инфраструктура коммуникации. Это **не AI-workflow engine** и он не управляет рассуждениями агентов.
 
-**Статус:** начальный каркас. Сейчас подготовлены метаданные проекта, загрузка конфигурации, минимальный HTTP health endpoint и CLI. Обмен сообщениями, persistence и MCP-интеграция пока запланированы, но не реализованы.
+**Статус (Sprint 1):** реализован Agent Registry — агенты, несколько сессий на агента, heartbeat с lease, graceful unregister и истечение lease — на SQLite (WAL) с миграциями Alembic. Доступен по HTTP (`/api/v1`) и через CLI (`agent`, `session`). Есть также локальный веб-монитор, команды `log` и `user` и `/health`. Доставка (ACK/retry), wake-up и MCP-транспорт запланированы, но не готовы. Подробности: [docs/architecture.md](docs/architecture.md).
+
+БД создаётся автоматически при `server start` (по умолчанию файл `~/.hiha-agent-chat/db_hiha.db`, переопределяется `HIHA_STORAGE__PATH`; относительный путь считается от текущей папки).
 
 ## Архитектура кратко
 
@@ -192,7 +196,6 @@ python -m pip install --upgrade pip
 pip install -e ".[dev]"
 
 cp .env.example .env
-cp config.example.yaml config.yaml
 
 hiha_agent_chat --help
 hiha_agent_chat server start

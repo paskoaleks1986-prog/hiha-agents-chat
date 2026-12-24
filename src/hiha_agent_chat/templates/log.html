@@ -1,0 +1,9 @@
+{% for depth, m in rows %}
+<div class="msg" style="margin-left: {{ [depth, 8]|min * 24 }}px">
+  <b>#{{ m.id }} {{ m.sender_id }}</b> → {{ m.recipients|map(attribute="agent_id")|join(", ") }}
+  <small>{{ titles[m.topic_id] }} · {{ (m.created_at|local).strftime("%d.%m %H:%M") }}</small>
+  <pre>{{ m.text_msg }}</pre>
+</div>
+{% else %}
+<p>Писем нет</p>
+{% endfor %}
