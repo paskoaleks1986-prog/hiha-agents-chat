@@ -14,6 +14,7 @@ from hiha_agent_chat.errors import (
     NotFound,
     SessionExpired,
     TopicClosed,
+    TopicLimit,
     log,
 )
 from hiha_agent_chat.models import Agent, AgentSession, Attachment, Message, Recipient, Topic
@@ -123,6 +124,7 @@ def send(
     files: Sequence[str] = (),
     links: Sequence[str] = (),
     to_sessions: Sequence[int] = (),
+    limit: int = 0,
 ) -> int:
     """Письмо от сессии. `to` — роли (письмо берёт любая их сессия), `to_sessions` — «дать задачу»:
     письмо сразу закреплено за этими сессиями (read_at появится, когда они получат его через inbox). Новой цепочке нужен topic_id, ответу — reply_to."""
@@ -158,6 +160,13 @@ def send(
             raise NotFound(f"Topic {topic_id} not found")
         if topic.status in TOPIC_FINAL_STATUSES:
             raise TopicClosed(f"Topic {topic_id} is {topic.status}")
+        if limit and sender.agent_id != topic.opened_by:
+            in_topic = db.scalar(select(func.count(Message.id)).where(Message.topic_id == topic_id))
+            if in_topic >= limit:
+                raise TopicLimit(
+                    f"Topic {topic_id} reached the limit of {limit} messages; "
+                    "only the agent that opened it can write the conclusion"
+                )
         msg = Message(
             topic_id=topic_id,
             reply_to=reply_to,
@@ -191,7 +200,7 @@ def remove_recipient(message_id: int, role: str, by: str) -> None:
         db.delete(rec)
 
 
-def _waiting(role: str, me: int, now: datetime, hold: timedelta):
+def _waiting(role: str, me: int, now: datetime, hold: timedelta, limit: int = 0):
     """Письма роли, которые сессия `me` должна обработать: свои, свободные или брошенные.
 
     Назначенное, но ещё не выданное через inbox письмо имеет read_at = NULL: ответы в теме его не
@@ -203,6 +212,8 @@ def _waiting(role: str, me: int, now: datetime, hold: timedelta):
     - брошенное: письмо ДРУГОЙ сессии, которая закрыта, у которой истёк lease или которая держит
       письмо дольше `hold`. Своё просроченное письмо сессии не возвращается ни как своё, ни как
       брошенное: иначе она и перехватившая его сессия считали бы письмо своим одновременно.
+    Тема, набравшая `limit` писем (0 — без лимита), не раздаётся вовсе: так цикл обрывается и
+    никто не остаётся с письмом, на которое нельзя ответить.
     и во всех случаях владелец ещё не ответил в этой теме после того, как взял письмо.
     Тема должна быть активной.
     """
@@ -223,7 +234,7 @@ def _waiting(role: str, me: int, now: datetime, hold: timedelta):
         Recipient.session_id != me,
         or_(owner.ended_at.is_not(None), owner.lease_expires_at <= now, held_too_long),
     )
-    return (
+    query = (
         select(Recipient, Message)
         .join(Message, Message.id == Recipient.message_id)
         .join(Topic, Topic.id == Message.topic_id)
@@ -239,10 +250,15 @@ def _waiting(role: str, me: int, now: datetime, hold: timedelta):
             ~answered,
         )
     )
+    if limit:
+        other = aliased(Message)
+        in_topic = select(func.count(other.id)).where(other.topic_id == Message.topic_id)
+        query = query.where(in_topic.scalar_subquery() < limit)
+    return query
 
 
 def inbox(
-    session_id: int, topic_id: int | None = None, hold: timedelta = DEFAULT_HOLD
+    session_id: int, topic_id: int | None = None, hold: timedelta = DEFAULT_HOLD, limit: int = 0
 ) -> MessageOut | None:
     """Одно письмо для сессии (FIFO) или None.
 
@@ -257,7 +273,7 @@ def inbox(
         mine_first = case((and_(mine, Recipient.read_at.is_not(None)), 0), (mine, 1), else_=2)
         urgent_first = case((Topic.priority == TopicPriority.SUPER, 0), else_=1)
         q = (
-            _waiting(role, session_id, now, hold)
+            _waiting(role, session_id, now, hold, limit)
             .order_by(mine_first, urgent_first, Message.id)
             .limit(1)
         )
@@ -304,26 +320,26 @@ def inbox(
         return None
 
 
-def holds_claim(session_id: int, hold: timedelta = DEFAULT_HOLD) -> bool:
+def holds_claim(session_id: int, hold: timedelta = DEFAULT_HOLD, limit: int = 0) -> bool:
     """Занята ли сессия: она получила письмо и ещё не ответила. Назначенное, но не полученное
     письмо занятой не делает, иначе wait и callback о нём бы не сообщали."""
     now = utcnow()
     with SyncSessionFactory() as db:
         role = _live_session(db, session_id, now).agent_id
         q = (
-            _waiting(role, session_id, now, hold)
+            _waiting(role, session_id, now, hold, limit)
             .where(Recipient.session_id == session_id, Recipient.read_at.is_not(None))
             .limit(1)
         )
         return db.execute(q).first() is not None
 
 
-def pending(session_id: int, hold: timedelta = DEFAULT_HOLD) -> dict[int, int]:
+def pending(session_id: int, hold: timedelta = DEFAULT_HOLD, limit: int = 0) -> dict[int, int]:
     """Сколько писем ждёт сессию по темам: {topic_id: количество}. Ничего не закрепляет."""
     now = utcnow()
     with SyncSessionFactory() as db:
         role = _live_session(db, session_id, now).agent_id
-        rows = db.execute(_waiting(role, session_id, now, hold)).all()
+        rows = db.execute(_waiting(role, session_id, now, hold, limit)).all()
     counts: dict[int, int] = defaultdict(int)
     for _, msg in rows:
         counts[msg.topic_id] += 1

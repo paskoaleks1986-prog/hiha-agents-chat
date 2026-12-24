@@ -43,7 +43,7 @@ def test_tools_full_flow(agents) -> None:
     assert "tester (это ты): tester (сессий online: 1)" in server_mcp.agents()
     assert "Задача 12: 1" in server_mcp.pending()
     got = server_mcp.inbox()
-    assert "проверь модуль" in got and "от dev@" in got
+    assert "проверь модуль" in got and "от dev (сессия " in got
     assert server_mcp.inbox() == got  # пока не ответил, то же письмо
     assert "Отправлено" in server_mcp.send(to=["dev"], text="готово", reply_to=1)
     assert server_mcp.inbox() == "Новых писем нет"

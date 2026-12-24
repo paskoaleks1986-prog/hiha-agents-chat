@@ -197,3 +197,37 @@ def test_concurrent_inbox_never_gives_one_message_twice(db) -> None:
     for session_id in testers:  # проигравшие гонку добирают остаток
         chat.inbox(session_id)
     assert {chat.inbox(s).id for s in testers} == sent
+
+
+def test_full_topic_breaks_the_loop_and_holds_nobody(db, monkeypatch) -> None:
+    monkeypatch.setattr(get_settings().registry, "topic_message_limit", 4)
+    a, b = _session("alice"), _session("bob")
+    topic = message.open_topic(a, "курилка")
+    other = message.open_topic(a, "работа")
+
+    message.send(a, ["bob"], "1", topic_id=topic)
+    for sender, receiver, role in ((b, a, "alice"), (a, b, "bob")):  # письма 2 и 3
+        taken = message.inbox(sender)
+        message.send(sender, [role], "спасибо", reply_to=taken.id)
+    taken = message.inbox(b)
+    last = message.send(b, ["alice"], "и тебе", reply_to=taken.id)  # письмо 4: лимит
+
+    assert "limit of 4" in message.delivery_status(last)[0].warning
+    assert message.inbox(a) is None and message.pending(a) == {}
+    assert message.wait_ready(b) is None and chat.holds_claim(b, limit=4) is False
+    with pytest.raises(errors.TopicLimit):
+        message.send(b, ["alice"], "ещё", topic_id=topic)
+    message.send(a, ["bob"], "итог", topic_id=topic)  # открывшая роль завершает
+    message.set_topic_status(a, topic, TopicStatus.RESOLVED)
+
+    task = message.send(a, ["bob"], "дело", topic_id=other)  # другие темы не задеты
+    assert message.inbox(b).id == task
+
+
+def test_zero_limit_means_no_limit(db, monkeypatch) -> None:
+    monkeypatch.setattr(get_settings().registry, "topic_message_limit", 0)
+    a, b = _session("alice"), _session("bob")
+    topic = message.open_topic(a, "t")
+    for n in range(25):
+        message.send(b, ["alice"], str(n), topic_id=topic)
+    assert message.pending(a) == {topic: 25}

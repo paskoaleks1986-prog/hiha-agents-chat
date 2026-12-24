@@ -14,4 +14,4 @@
 
 ## Настройки
 
-Реализованы (`HIHA_<ГРУППА>__<ИМЯ>`): `server.host/port`, `storage.backend/path/wal`, `registry.session_lease_seconds` (600), `registry.claim_hold_seconds` (3600), `registry.callback_delay_seconds` (5), `registry.callback_retries` (3), `registry.callback_retry_seconds` (10), `server.require_token` (true), `secret_key`. Остальные добавляются вместе с функцией, которой они нужны (ack_timeout, retry, wake-up).
+Реализованы (`HIHA_<ГРУППА>__<ИМЯ>`): `server.host/port`, `storage.backend/path/wal`, `registry.session_lease_seconds` (600), `registry.claim_hold_seconds` (3600), `registry.topic_message_limit` (20), `registry.callback_delay_seconds` (5), `registry.callback_retries` (3), `registry.callback_retry_seconds` (10), `server.require_token` (true), `secret_key`. Остальные добавляются вместе с функцией, которой они нужны (ack_timeout, retry, wake-up).

@@ -21,6 +21,10 @@ def _hold() -> timedelta:
     return timedelta(seconds=get_settings().registry.claim_hold_seconds)
 
 
+def _limit() -> int:
+    return get_settings().registry.topic_message_limit
+
+
 def open_topic(session_id: int, title: str, priority: TopicPriority = TopicPriority.NORMAL) -> int:
     """Тему открывает роль сессии; потом только она может менять её статус."""
     role = registry.heartbeat(session_id).agent_id
@@ -40,7 +44,7 @@ def set_topic_priority(session_id: int, topic_id: int, priority: TopicPriority) 
 def send(session_id: int, to: list[str], text_msg: str, **kwargs) -> int:
     """Письмо от сессии. kwargs: topic_id, reply_to, files, links, to_sessions."""
     registry.heartbeat(session_id)  # закрытая или просроченная сессия получит SessionExpired
-    message_id = chat.send(session_id, to, text_msg, **kwargs)
+    message_id = chat.send(session_id, to, text_msg, limit=_limit(), **kwargs)
     notify.notify_new_mail(to, kwargs.get("to_sessions", []))
     return message_id
 
@@ -48,7 +52,18 @@ def send(session_id: int, to: list[str], text_msg: str, **kwargs) -> int:
 def delivery_status(message_id: int) -> list[DeliveryOut]:
     """Кто прочитает письмо сейчас. Нет живых сессий — письмо ждёт, но отправитель об этом знает."""
     result = []
-    for rec in chat.get_message(message_id).recipients:
+    msg = chat.get_message(message_id)
+    limit = _limit()
+    if limit and chat.token_stats(topic_id=msg.topic_id)[1] >= limit:
+        warning = (
+            f"Topic {msg.topic_id} reached the limit of {limit} messages: nothing from it is "
+            "delivered any more; the agent that opened it must conclude it"
+        )
+        return [
+            DeliveryOut(agent_id=r.agent_id, online_sessions=0, warning=warning)
+            for r in msg.recipients
+        ]
+    for rec in msg.recipients:
         if rec.session_id is not None:  # назначено или уже взято конкретной сессией
             alive = registry.get_session(rec.session_id).status == "online"
             warning = None if alive else f"Session {rec.session_id} is offline"
@@ -77,15 +92,15 @@ def wait_ready(session_id: int, touch: bool = True) -> dict[int, int] | None:
     """
     if touch:
         registry.heartbeat(session_id)
-    if chat.holds_claim(session_id, _hold()):
+    if chat.holds_claim(session_id, _hold(), _limit()):
         return None
-    return chat.pending(session_id, hold=_hold()) or None
+    return chat.pending(session_id, hold=_hold(), limit=_limit()) or None
 
 
 def inbox(session_id: int, topic_id: int | None = None) -> MessageOut | None:
     """Следующее письмо сессии (FIFO). Пока она его держит, lease не короче claim_hold_seconds."""
     registry.heartbeat(session_id)
-    msg = chat.inbox(session_id, topic_id, hold=_hold())
+    msg = chat.inbox(session_id, topic_id, hold=_hold(), limit=_limit())
     if msg is not None:
         registry.heartbeat(session_id, holding=True)
     return msg
@@ -94,7 +109,7 @@ def inbox(session_id: int, topic_id: int | None = None) -> MessageOut | None:
 def pending(session_id: int) -> dict[int, int]:
     """Сколько писем ждёт сессию по темам. Ничего не закрепляет."""
     registry.heartbeat(session_id)
-    return chat.pending(session_id, hold=_hold())
+    return chat.pending(session_id, hold=_hold(), limit=_limit())
 
 
 # --- чтение без сессии (журнал, список тем) ---

@@ -63,9 +63,10 @@ def _fire(session_id: int, attempt: int = 0) -> None:
         if session is None or session.status != "online" or not session.callback_url:
             return
         hold = timedelta(seconds=get_settings().registry.claim_hold_seconds)
-        if chat.holds_claim(session_id, hold):  # занята: узнает, когда ответит
+        limit = get_settings().registry.topic_message_limit
+        if chat.holds_claim(session_id, hold, limit):  # занята: узнает, когда ответит
             return
-        counts = chat.pending(session_id, hold)
+        counts = chat.pending(session_id, hold, limit)
         if counts:
             _post(
                 session.callback_url,

@@ -63,6 +63,12 @@ class TopicClosed(Conflict):
     code = "topic_closed"
 
 
+class TopicLimit(Conflict):
+    """Тема набрала лимит писем: писать может только открывшая её роль."""
+
+    code = "topic_limit"
+
+
 class StorageError(ChatError):
     status = 503
     code = "storage_unavailable"

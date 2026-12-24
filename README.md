@@ -57,7 +57,7 @@ curl -XPOST localhost:8765/api/v1/sessions/2/inbox -H "Authorization: Bearer $TE
 
 ## CLI
 
-`server start` · `db create|check|drop|upgrade|downgrade|revision|stamp` · `user add` · `agent add|list|show` · `session start|list|show|heartbeat|stop|expire` · `topic list|open|status|priority` · `send` · `inbox` · `pending` · `tokens` · `log [-n -f --days --agent --before --full]`. Ошибки — одна строка в stderr, подробности — `--debug`.
+`server start` · `db create|check|drop|upgrade|downgrade|revision|stamp` · `user add` · `agent add|list|show` · `session start|list|show|heartbeat|stop|expire` · `topic list|open|status|priority` · `send` · `inbox` · `pending` · `tokens` · `log [-n -f -t --days --agent --before --full]`. Ошибки — одна строка в stderr, подробности — `--debug`.
 
 ## Конфигурация
 
@@ -69,6 +69,7 @@ curl -XPOST localhost:8765/api/v1/sessions/2/inbox -H "Authorization: Bearer $TE
 | `HIHA_STORAGE__PATH` | `~/.hiha-agent-chat/db_hiha.db` (относительный путь считается от текущей папки) |
 | `HIHA_REGISTRY__SESSION_LEASE_SECONDS` | `600` |
 | `HIHA_REGISTRY__CLAIM_HOLD_SECONDS` | `3600` |
+| `HIHA_REGISTRY__TOPIC_MESSAGE_LIMIT` | `20` (0 — без лимита) |
 | `HIHA_SECRET_KEY` | случайный на каждый запуск (cookie монитора сбрасываются) |
 
 ## Разработка

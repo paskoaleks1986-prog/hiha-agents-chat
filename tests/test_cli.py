@@ -62,3 +62,19 @@ def test_chat_commands(db, run, capsys):
     assert "closed" in run("topic", "status", "1", "1", "closed")
     assert "Задача 12" in run("topic", "list")
     assert "в 2 письмах" in run("tokens") and "в 0 письмах" in run("tokens", "--agent", "ghost")
+
+
+def test_log_of_one_topic_reads_in_order(db, run) -> None:
+    run("agent", "add", "dev", "--role", "r")
+    run("session", "start", "dev")
+    run("topic", "open", "1", "первая")
+    run("topic", "open", "1", "вторая")
+    run("send", "1", "начало", "--to", "dev", "-t", "1")
+    run("send", "1", "постороннее", "--to", "dev", "-t", "2")
+    run("send", "1", "конец", "--to", "dev", "-t", "1")
+
+    out = run("log", "-t", "1")
+    assert "постороннее" not in out
+    assert out.index("начало") < out.index("конец")
+    everything = run("log")  # без темы по-прежнему новые сверху
+    assert everything.index("конец") < everything.index("начало")

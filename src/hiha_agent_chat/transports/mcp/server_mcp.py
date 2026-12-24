@@ -67,7 +67,8 @@ def _titles() -> dict[int, str]:
 
 
 def _format(msg: dict, titles: dict[int, str]) -> str:
-    sender = f"{msg['sender_id']}@{msg['sender_session_id']}"
+    # не "роль@номер": агенты подставляли это в получатели
+    sender = f"{msg['sender_id']} (сессия {msg['sender_session_id']})"
     lines = [
         f"#{msg['id']} [{titles.get(msg['topic_id'], msg['topic_id'])}] от {sender}: {msg['text_msg']}"
     ]

@@ -20,6 +20,7 @@ class Fetch(Protocol):
         before_id: int | None = None,  # только старше этого id
         since: datetime | None = None,  # только не раньше этого времени
         agent_id: str | None = None,  # только этот агент
+        topic_id: int | None = None,  # только эта тема
     ) -> list[Message]: ...
 
 
@@ -44,6 +45,7 @@ def run(fetch: Fetch, argv: list[str] | None = None) -> None:
     p.add_argument("-n", type=int, help="сколько последних писем (по умолчанию 10)")
     p.add_argument("--days", type=int, help="за сколько дней")
     p.add_argument("--agent", help="только этот агент")
+    p.add_argument("-t", "--topic", type=int, help="одна тема целиком, по порядку")
     p.add_argument("--full", action="store_true", help="не обрезать текст")
     p.add_argument("--before", type=int, help="письма старше этого id")
     p.add_argument("-f", "--follow", action="store_true", help="ждать новые")
@@ -55,12 +57,15 @@ def run(fetch: Fetch, argv: list[str] | None = None) -> None:
 
     width = None if args.full else 200
     since = utcnow() - timedelta(days=args.days) if args.days else None
-    limit = args.n or (None if since else 10)
-    msgs = fetch(limit=limit, since=since, agent_id=args.agent, before_id=args.before)
+    limit = args.n or (None if since or args.topic else 10)
+    msgs = fetch(
+        limit=limit, since=since, agent_id=args.agent, before_id=args.before, topic_id=args.topic
+    )
 
     if not args.follow:
-        # как в git log: новые сверху, длинный вывод в pager
-        text = "\n".join(fmt(m, width) for m in reversed(msgs))
+        # как в git log: новые сверху; одну тему читают как разговор, по порядку
+        ordered = msgs if args.topic else reversed(msgs)
+        text = "\n".join(fmt(m, width) for m in ordered)
         pydoc.pager(text or "Писем нет")
         return
 
@@ -73,7 +78,7 @@ def run(fetch: Fetch, argv: list[str] | None = None) -> None:
                 last_id = m.id
             time.sleep(2)
             try:
-                msgs = fetch(after_id=last_id, agent_id=args.agent)
+                msgs = fetch(after_id=last_id, agent_id=args.agent, topic_id=args.topic)
                 failures = 0
             except Exception as exc:  # БД занята или недоступна: ждём, но не бесконечно
                 failures += 1
