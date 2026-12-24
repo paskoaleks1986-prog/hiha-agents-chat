@@ -20,7 +20,7 @@ dependencies = [
   "jinja2>=3.1",
   "python-multipart>=0.0.9",
   "itsdangerous>=2.1",
-  "mcp>=1.0",
+  "mcp>=2",
   "httpx>=0.27",
   "alembic>=1.13",
 ]
@@ -29,7 +29,7 @@ dependencies = [
 dev = ["pytest>=8.0", "pytest-asyncio>=0.23", "httpx>=0.27", "ruff>=0.3"]
 
 [project.scripts]
-hiha_agent_chat = "hiha_agent_chat.cli:main"
+hiha = "hiha_agent_chat.cli:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}

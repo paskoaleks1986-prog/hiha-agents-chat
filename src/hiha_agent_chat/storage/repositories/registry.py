@@ -1,10 +1,16 @@
 from datetime import datetime
 
-from sqlalchemy import case, select, update
+from sqlalchemy import and_, case, select, update
 
 from hiha_agent_chat.db import SyncSessionFactory
 from hiha_agent_chat.models import Agent, AgentSession
-from hiha_agent_chat.schemas.registry import AgentIn, AgentRead, SessionIn, SessionRead
+from hiha_agent_chat.schemas.registry import (
+    AgentIn,
+    AgentRead,
+    SessionIn,
+    SessionRead,
+    SessionView,
+)
 
 _OPEN = AgentSession.ended_at.is_(None)  # не закрыта; живость дополнительно требует lease
 
@@ -75,6 +81,28 @@ def list_sessions(agent_id: str | None = None) -> list[SessionRead]:
         q = q.where(AgentSession.agent_id == agent_id)
     with SyncSessionFactory() as db:
         return [SessionRead.model_validate(r) for r in db.scalars(q)]
+
+
+def session_views() -> list[SessionView]:
+    with SyncSessionFactory() as db:
+        rows = db.scalars(select(AgentSession).order_by(AgentSession.id))
+        return [SessionView.model_validate(r) for r in rows]
+
+
+def top_sessions(now: datetime, limit: int) -> list[SessionView]:
+    """Для монитора: живые, среди них сначала attended, затем новые. Сортирует и режет БД."""
+    online = and_(_OPEN, AgentSession.lease_expires_at > now)
+    q = select(AgentSession).order_by(
+        online.desc(), AgentSession.attended.desc(), AgentSession.id.desc()
+    )
+    with SyncSessionFactory() as db:
+        return [SessionView.model_validate(r) for r in db.scalars(q.limit(limit))]
+
+
+def session_view(session_id: int) -> SessionView | None:
+    with SyncSessionFactory() as db:
+        row = db.get(AgentSession, session_id)
+        return SessionView.model_validate(row) if row else None
 
 
 def list_online(now: datetime, agent_id: str | None = None) -> list[SessionRead]:

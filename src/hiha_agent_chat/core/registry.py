@@ -14,6 +14,7 @@ from hiha_agent_chat.schemas.registry import (
     SessionIn,
     SessionRead,
     SessionStarted,
+    SessionView,
 )
 from hiha_agent_chat.storage.repositories import registry as repo
 
@@ -72,6 +73,22 @@ def get_session(session_id: int) -> SessionRead:
 
 def list_sessions(agent_id: str | None = None) -> list[SessionRead]:
     return repo.list_sessions(agent_id)
+
+
+def session_views() -> list[SessionView]:
+    """Все сессии с пометками для человека (CLI), по возрастанию номера."""
+    return repo.session_views()
+
+
+def top_sessions(limit: int = 30) -> list[SessionView]:
+    return repo.top_sessions(_now(), limit)
+
+
+def session_view(session_id: int) -> SessionView:
+    session = repo.session_view(session_id)
+    if session is None:
+        raise NotFound(f"Session {session_id} not found")
+    return session
 
 
 def list_online_sessions(agent_id: str | None = None) -> list[SessionRead]:

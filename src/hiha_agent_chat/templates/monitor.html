@@ -12,13 +12,25 @@
   td { padding: 0 10px 0 0 }
   tr.offline { color: #999 }
   .sum { color: #555; margin: 0 0 8px }
+  .user { background: #d6006c; color: #fff; font-weight: bold; border-radius: 3px; padding: 0 5px; margin-left: 4px }
+  .msg.attended { border-left: 5px solid #d6006c; background: #fff0f7 }
+  tr.attended td { background: #fff0f7 }
 </style>
 
+<form method="get" action="/">
+  <label>база:
+    <select name="archive" onchange="this.form.submit()">
+      <option value="">рабочая</option>
+      {% for a in archives %}<option value="{{ a.name }}" {{ "selected" if a.name == archive }}>архив {{ a.name }}</option>{% endfor %}
+    </select>
+  </label>
+</form>
 <form hx-get="/log" hx-target="#log"
-      hx-trigger="load, change, every 2s [!document.getElementById('pause').checked]">
+      hx-trigger="load, change{% if not archive %}, every 2s [!document.getElementById('pause').checked]{% endif %}">
+  <input type="hidden" name="archive" value="{{ archive }}">
   <select name="topic">
     <option value="">все темы</option>
-    {% for t in topics %}<option value="{{ t.id }}">{{ "! " if t.priority == "super" }}{{ t.title }} ({{ t.status }})</option>{% endfor %}
+    {% for t in topics %}<option value="{{ t.id }}">{{ "[USER] " if t.attended }}{{ "! " if t.priority == "super" }}{{ t.title }} ({{ t.status }})</option>{% endfor %}
   </select>
   <select name="agent">
     <option value="">все агенты</option>
@@ -32,5 +44,14 @@
   <label><input type="checkbox" id="pause"> пауза</label>
   <a href="/logout">выйти</a>
 </form>
+{% if not archive %}
 <div hx-get="/sessions" hx-trigger="load, every 5s"></div>
+<div hx-get="/topics" hx-trigger="load, every 5s"></div>
+{% endif %}
 <div id="log"></div>
+<script>
+  // список тем обновляется раз в 5 с: запоминаем, был ли он раскрыт
+  let topicsOpen = false;
+  document.addEventListener('toggle', e => { if (e.target.tagName === 'DETAILS') topicsOpen = e.target.open }, true);
+  document.addEventListener('htmx:afterSwap', e => { const d = e.target.querySelector('details'); if (d) d.open = topicsOpen });
+</script>

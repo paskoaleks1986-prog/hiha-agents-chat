@@ -4,7 +4,6 @@
 считает сессию живой. Колбэк-сервер для Claude Code не нужен.
 """
 
-import os
 import sys
 
 import anyio
@@ -27,6 +26,14 @@ def new_mail_text(pending: list[dict], titles: dict[int, str]) -> str:
     return f"Новая почта: {topics}. Вызови inbox."
 
 
+def new_mail_meta(pending: list[dict]) -> dict[str, str]:
+    """Claude Code принимает в meta только строки, а ключи — из букв, цифр и подчёркивания."""
+    return {
+        "letters": str(sum(p["count"] for p in pending)),
+        "topic_ids": ",".join(str(p["topic_id"]) for p in pending),
+    }
+
+
 async def mark_ready(ctx, call_next):
     if ctx.method == "tools/list":
         ready.set()
@@ -39,7 +46,8 @@ async def ring(write) -> None:
     while True:
         try:
             broker = server_mcp._broker()
-            pending = await anyio.to_thread.run_sync(broker.wait)
+            # abandon_on_cancel: при выходе не ждём конца long-poll (до 30 с)
+            pending = await anyio.to_thread.run_sync(broker.wait, abandon_on_cancel=True)
             if pending and pending != last:
                 titles = {
                     t["id"]: t["title"] for t in await anyio.to_thread.run_sync(broker.topics)
@@ -51,7 +59,7 @@ async def ring(write) -> None:
                             method="notifications/claude/channel",
                             params={
                                 "content": new_mail_text(pending, titles),
-                                "meta": {"pending": pending},
+                                "meta": new_mail_meta(pending),
                             },
                         )
                     )
@@ -78,9 +86,11 @@ async def main() -> None:
 
 
 def run() -> None:
-    if not os.environ.get("AGENT_NAME"):
-        sys.exit("hiha-agent-chat: AGENT_NAME is not set")
-    anyio.run(main)
+    server_mcp.startup()
+    try:
+        anyio.run(main)
+    finally:
+        server_mcp.shutdown()
 
 
 if __name__ == "__main__":

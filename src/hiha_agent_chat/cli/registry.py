@@ -27,6 +27,7 @@ def register(sub) -> None:
     start.add_argument(
         "--runtime-session", help="Session id in the external runtime (e.g. Claude Code)"
     )
+    start.add_argument("--attended", action="store_true", help="A human works with this session")
     lst = cmds.add_parser("list", help="List sessions (history included)")
     lst.add_argument("--agent", help="Only this agent")
     lst.add_argument("--online", action="store_true", help="Only online sessions")
@@ -42,7 +43,8 @@ def register(sub) -> None:
 
 def _session_line(s) -> str:
     state = s.status
-    return f"#{s.id}  {s.agent_id}  {state}  pid={s.pid or '-'}  lease до {s.lease_expires_at:%H:%M:%S}"
+    tag = "  [USER]" if getattr(s, "attended", False) else ""
+    return f"#{s.id}  {s.agent_id}  {state}  pid={s.pid or '-'}  lease до {s.lease_expires_at:%H:%M:%S}{tag}"
 
 
 def dispatch(args) -> bool:
@@ -74,20 +76,20 @@ def dispatch(args) -> bool:
                     pid=args.pid,
                     cwd=args.cwd,
                     runtime_session_id=args.runtime_session,
+                    attended=args.attended,
                 )
             )
-            print(_session_line(s))
+            print(_session_line(registry.session_view(s.id)))
             print(f"token: {s.token}  (показан один раз; нужен для действий через API)")
         case "session", "list":
-            found = (
-                registry.list_online_sessions(args.agent)
-                if args.online
-                else registry.list_sessions(args.agent)
-            )
-            for s in found:
+            for s in registry.session_views():
+                if args.agent and s.agent_id != args.agent:
+                    continue
+                if args.online and s.status != "online":
+                    continue
                 print(_session_line(s))
         case "session", "show":
-            print(registry.get_session(args.id).model_dump_json(indent=2))
+            print(registry.session_view(args.id).model_dump_json(indent=2))
         case "session", "heartbeat":
             print(_session_line(registry.heartbeat(args.id)))
         case "session", "stop":

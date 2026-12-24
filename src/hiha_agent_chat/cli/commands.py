@@ -22,12 +22,12 @@ def dispatch(args, rest: list[str]) -> bool:
         from hiha_agent_chat.cli import msglog
         from hiha_agent_chat.core import message
 
-        msglog.run(message.history, rest)
+        msglog.run(message.history_views, rest)
         return True
 
     if args.command == "user":
         if args.user_command != "add":
-            print("usage: hiha_agent_chat user add [login]")
+            print("usage: hiha user add [login]")
             return True
         from hiha_agent_chat.storage.repositories import user
 

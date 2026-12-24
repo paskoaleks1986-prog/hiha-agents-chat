@@ -1,0 +1,13 @@
+{% from "_user.html" import user_tag %}
+<p class="sum">{% if fill.limit %}писем {{ fill.messages }} из {{ fill.limit }} ({{ fill.percent }}%){% else %}писем {{ fill.messages }}{% endif %}{% if fill.finished_messages %}, из них в завершённых темах {{ fill.finished_messages }}{% endif %}</p>
+<details>
+  <summary>незавершённые темы: {{ topics|length }}</summary>
+  <table>
+    {% for t in topics[:100] %}
+    <tr{% if t.attended %} class="attended"{% endif %}>
+      <td>#{{ t.id }}</td><td>{{ t.title }}{% if t.attended %}{{ user_tag() }}{% endif %}</td><td>{{ t.status }}</td><td>{{ t.opened_by }}</td>
+      <td><button hx-post="/topics/{{ t.id }}/close" hx-target="closest div" hx-swap="innerHTML" hx-confirm="Закрыть тему #{{ t.id }}?">закрыть</button></td>
+    </tr>
+    {% endfor %}
+  </table>
+</details>

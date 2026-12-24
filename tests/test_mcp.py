@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -38,10 +40,10 @@ def test_tools_full_flow(agents) -> None:
     )
 
     agents("tester")
-    assert "tester: tester (сессий online: 1)" in server_mcp.agents()
+    assert "tester (это ты): tester (сессий online: 1)" in server_mcp.agents()
     assert "Задача 12: 1" in server_mcp.pending()
     got = server_mcp.inbox()
-    assert "проверь модуль" in got and "от dev@" in got
+    assert "проверь модуль" in got and "от dev (сессия " in got
     assert server_mcp.inbox() == got  # пока не ответил, то же письмо
     assert "Отправлено" in server_mcp.send(to=["dev"], text="готово", reply_to=1)
     assert server_mcp.inbox() == "Новых писем нет"
@@ -90,3 +92,77 @@ def _error(call) -> str:
     with pytest.raises(ToolError) as e:
         call()
     return str(e.value)
+
+
+def test_parallel_calls_register_one_session(agents) -> None:
+    dev = agents("dev")
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(lambda _: dev.pending(), range(16)))
+    assert [s.agent_id for s in registry.list_online_sessions()] == ["dev"]
+
+    registry.unregister_session(dev.session_id)  # потеряли сессию: замена тоже одна
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(lambda _: dev.pending(), range(16)))
+    assert len(registry.list_online_sessions()) == 1
+
+
+def test_closed_broker_does_not_register_again(agents) -> None:
+    dev = agents("dev")
+    dev.start()
+    assert len(registry.list_online_sessions()) == 1
+    dev.close()
+    assert registry.list_online_sessions() == []
+    assert "shutting down" in _error(server_mcp.pending)
+    assert registry.list_online_sessions() == []
+
+
+def test_start_survives_unreachable_broker(capsys) -> None:
+    offline = Broker("dev", client=httpx.Client(base_url="http://127.0.0.1:1", timeout=1))
+    offline.start()
+    assert offline.session_id is None and "not reachable" in capsys.readouterr().err
+
+
+def test_topics_and_topic_history(agents) -> None:
+    agents("tester").connect()
+    agents("dev")
+    server_mcp.send(to=["tester"], text="про первую", topic="Первая")
+    server_mcp.send(to=["tester"], text="про вторую", topic="Вторая")
+    server_mcp.topic_status(1, status="resolved")
+
+    assert server_mcp.topics() == "#2 Вторая — open, normal, открыл dev"
+    assert "#1 Первая — resolved" in server_mcp.topics(active_only=False)
+    assert "про вторую" in server_mcp.history(topic_id=2)
+    assert "про первую" not in server_mcp.history(topic_id=2)
+
+
+def test_failed_send_leaves_no_open_topic(agents) -> None:
+    agents("dev")
+    _error(lambda: server_mcp.send(to=["nobody"], text="x", topic="t"))
+    assert server_mcp.topics() == "Тем нет"
+
+
+def test_channel_meta_has_only_strings() -> None:
+    meta = channel.new_mail_meta([{"topic_id": 3, "count": 2}, {"topic_id": 5, "count": 1}])
+    assert meta == {"letters": "3", "topic_ids": "3,5"}
+
+
+def test_wait_counts_letters_without_taking_them(agents) -> None:
+    agents("tester").connect()
+    agents("dev").connect()
+    server_mcp.send(to=["tester"], text="раз", topic="t")
+    agents("tester")
+    assert server_mcp.wait(count=1, timeout=1) == "Ждёт писем: 1"
+    assert server_mcp.wait(count=2, timeout=1) == "Ждёт писем: 1 из 2"
+    assert "раз" in server_mcp.inbox()
+
+
+def test_given_role_updates_existing_agent(agents) -> None:
+    client = agents("dev").client
+    agents("dev").connect()
+    Broker("dev", role="Архитектор БД", client=client).connect()
+    assert registry.get_agent("dev").role == "Архитектор БД"
+
+
+def test_instructions_tell_the_agent_who_it_is() -> None:
+    text = server_mcp.instructions("dba", "Специалист по БД")
+    assert "Твоё имя в брокере: dba. Твоя роль: Специалист по БД." in text

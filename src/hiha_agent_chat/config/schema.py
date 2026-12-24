@@ -18,10 +18,20 @@ class StorageSettings(BaseModel):
     backend: str = "sqlite"
     path: Path = DEFAULT_HOME / "db_hiha.db"
     wal: bool = True
+    # куда складывать архивы; пусто — папка archive рядом с базой
+    archive_dir: Path | None = None
+    # порог писем: при старте сервера, достигнув его, завершённые темы уезжают в архив. 0 — никогда
+    archive_after_messages: int = Field(default=10_000, ge=0)
 
     @property
     def resolved_path(self) -> Path:
         return self.path.expanduser().resolve()
+
+    @property
+    def resolved_archive_dir(self) -> Path:
+        if self.archive_dir is None:
+            return self.resolved_path.parent / "archive"
+        return self.archive_dir.expanduser().resolve()
 
     @property
     def db_url(self) -> str:
@@ -39,6 +49,9 @@ class RegistrySettings(BaseModel):
     # максимум, сколько письмо держит сессия: пока оно у сессии, её lease не короче этого срока,
     # а по его истечении письмо может перехватить другая сессия роли
     claim_hold_seconds: int = Field(default=3600, gt=0)
+    # защита от зацикливания: столько писем в теме, дальше пишет только открывшая её роль,
+    # а письма темы не раздаются. 0 — без лимита
+    topic_message_limit: int = Field(default=20, ge=0)
     callback_retries: int = Field(
         default=3, ge=0
     )  # повторов колбэка после сбоя, затем он снимается

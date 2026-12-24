@@ -33,7 +33,7 @@ models/            ORM (models_chat, models_user), enums, base
 schemas/           base (UtcDatetime, ReadModel), registry, message (тела запросов), cli (письма, темы)
 storage/           migrations/ (Alembic), repositories/ (chat, registry, user)
 transports/http/   registry.py, messages.py, errors.py, params.py (токен сессии)
-transports/mcp/    broker.py (HTTP-клиент с токеном), server_mcp.py (инструменты), claude/channel.py (событие о почте)
+transports/mcp/    broker.py (HTTP-клиент с токеном), server_mcp.py (инструменты), claude/channel.py (событие о почте); плагин — integrations/claude-code/plugin
 errors.py          группы ошибок и политика логов
 clock.py           utcnow / as_utc / to_local
 tokens.py          оценка токенов
@@ -45,8 +45,16 @@ tokens.py          оценка токенов
 - `agent_sessions(id, agent_id, runtime_session_id, cwd, token_hash, callback_url, pid, started_at, last_activity_at, lease_expires_at, ended_at)` — инстанс роли. Живость не флагом: `ended_at IS NULL` и lease в будущем.
 - `topics(id, title, opened_by, status, priority, created_at, closed_at)` — статусы `open`, `in_progress`, `postponed`, `resolved`, `closed`; приоритеты `normal`, `super`.
 - `messages(id, topic_id, reply_to, sender_id, sender_session_id, text_msg, tokens, created_at)`. Составные внешние ключи: ответ только внутри своей темы, сессия-отправитель принадлежит роли-отправителю.
-- `recipients(message_id, agent_id, session_id, read_at)` — получатель (роль), когда письмо взято: сессия и время.
+- `recipients(message_id, agent_id, session_id, read_at)` — получатель (роль); сессия заполняется при назначении или взятии, `read_at` — когда сессия получила письмо.
 - `attachments(id, message_id, kind[file|web], target)`, `users(login, password)` (только монитор).
+
+## Архивы
+
+`core/archive.py` (порядок и пороги) → `storage/repositories/archive.py` (копия и удаление). Чтение архива — отдельное подключение только на чтение (`db/readonly.py`); функции чтения в `repositories/chat.py` принимают, из какой базы читать. Рабочие движки не переключаются. Старую схему приводит `db/archive_compat.py` (копия + миграции).
+
+## Данные для человека и для агентов
+
+Агентские контракты (`MessageOut`, `TopicOut`, `SessionRead`) идут в API и MCP. Всё, что видит только человек, — в наследниках `MessageView`, `TopicView`, `SessionView` (монитор и CLI). Новое «человеческое» поле добавляйте в них.
 
 ## Ошибки и логи
 
@@ -57,8 +65,9 @@ tokens.py          оценка токенов
 - Файл по умолчанию `~/.hiha-agent-chat/db_hiha.db` (+ `-wal`, `-shm`). `HIHA_STORAGE__PATH` переопределяет; **относительный путь и `.env` берутся из текущей папки запуска**, поэтому лучше не задавать путь или указывать абсолютный.
 - Движок, миграции и `db check` берут путь из одного места: `get_settings().storage.resolved_path`.
 - PRAGMA: `foreign_keys=ON`, `busy_timeout=5000`, WAL, `synchronous=NORMAL`.
-- БД создаётся и мигрируется при старте сервера (lifespan) и командой `db create`. Миграция одна (`initial_schema`): пока схема меняется, БД пересоздаётся (`db drop -y`, `db revision`, `db create`), SQLite плохо мигрирует внешние ключи.
+- БД создаётся и мигрируется при старте сервера (lifespan) и командой `db create`. Схема меняется новыми миграциями: существующие базы и архивы сохраняются.
+- Индексы на полях очереди и внешних ключах обязательны: без них `inbox` растёт квадратично.
 
 ## Что не реализовано
 
-Хуки и плагин Claude Code, wake-up, ACK/retry доставки писем, очередь событий в БД. См. `roadmap.md`.
+Hooks Claude Code, wake-up, ACK/retry доставки писем, очередь событий в БД. См. `roadmap.md`.

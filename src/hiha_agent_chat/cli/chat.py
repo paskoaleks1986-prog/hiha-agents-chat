@@ -26,7 +26,8 @@ def register(sub) -> None:
     topic = sub.add_parser("topic", help="Topics")
     topic.set_defaults(_help=topic.print_help)
     cmds = topic.add_subparsers(dest="topic_command")
-    cmds.add_parser("list", help="List topics")
+    listed = cmds.add_parser("list", help="List topics")
+    listed.add_argument("--archive", help="Read from an archive (name from `db archive list`)")
     opened = cmds.add_parser("open", help="Open a topic on behalf of a session")
     opened.add_argument("session_id", type=id_arg)
     opened.add_argument("title")
@@ -60,6 +61,7 @@ def register(sub) -> None:
     tokens.add_argument("-t", "--topic", type=id_arg, help="Only this topic")
     tokens.add_argument("--agent", help="Only messages sent or received by this agent")
     tokens.add_argument("--days", type=int, help="Only the last N days")
+    tokens.add_argument("--archive", help="Read from an archive (name from `db archive list`)")
 
     pending = sub.add_parser("pending", help="How many messages wait for a session, per topic")
     pending.add_argument("session_id", type=id_arg)
@@ -79,9 +81,10 @@ def dispatch(args) -> bool:
     match args.command:
         case "topic":
             if args.topic_command == "list":
-                for t in message.list_topics():
+                for t in message.topic_views(args.archive):
+                    tag = "  [USER]" if t.attended else ""
                     print(
-                        f"#{t.id}  {t.status}  {t.priority}  {t.title}  (opened by {t.opened_by})"
+                        f"#{t.id}  {t.status}  {t.priority}  {t.title}  (opened by {t.opened_by}){tag}"
                     )
             elif args.topic_command == "open":
                 topic_id = message.open_topic(
@@ -118,7 +121,9 @@ def dispatch(args) -> bool:
             if args.days is not None and not 0 < args.days <= 3650:
                 raise SystemExit("Error: --days must be between 1 and 3650")
             since = utcnow() - timedelta(days=args.days) if args.days else None
-            stats = message.token_stats(topic_id=args.topic, agent_id=args.agent, since=since)
+            stats = message.token_stats(
+                archive=args.archive, topic_id=args.topic, agent_id=args.agent, since=since
+            )
             print(f"≈{stats.total_tokens} токенов в {stats.messages} письмах (оценка)")
         case "pending":
             counts = message.pending(args.session_id)

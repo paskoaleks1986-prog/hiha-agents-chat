@@ -63,6 +63,12 @@ class TopicClosed(Conflict):
     code = "topic_closed"
 
 
+class TopicLimit(Conflict):
+    """Тема набрала лимит писем: писать может только открывшая её роль."""
+
+    code = "topic_limit"
+
+
 class StorageError(ChatError):
     status = 503
     code = "storage_unavailable"
@@ -83,7 +89,7 @@ def to_chat_error(exc: Exception) -> ChatError | None:
     if isinstance(exc, SQLAlchemyError):
         detail = str(getattr(exc, "orig", exc))
         if isinstance(exc, OperationalError) and "no such table" in detail:
-            message = "Database is not initialised; run `hiha_agent_chat db create`"
+            message = "Database is not initialised; run `hiha db create`"
         elif isinstance(exc, OperationalError) and ("locked" in detail or "busy" in detail):
             message = "Database is busy, try again"
         else:

@@ -7,6 +7,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from hiha_agent_chat.clock import to_local, utcnow
+from hiha_agent_chat.core import archive as archives
 from hiha_agent_chat.core import message, registry
 from hiha_agent_chat.errors import Invalid
 from hiha_agent_chat.errors import log as logger
@@ -85,36 +86,64 @@ def logout(request: Request):
 
 
 @router.get("/", dependencies=[Depends(require_user)])
-def index(request: Request):
+def index(request: Request, archive: str = ""):
     return templates.TemplateResponse(
         request,
         "monitor.html",
-        {"topics": message.list_topics(), "agents": registry.list_agents()},
+        {
+            "topics": message.topic_views(archive or None),
+            "agents": registry.list_agents(),
+            "archive": archive,
+            "archives": archives.list_archives(),
+        },
     )
+
+
+@router.get("/topics", dependencies=[Depends(require_user)])
+def open_topics(request: Request):
+    """Фрагмент: незавершённые темы с кнопкой закрытия и заполненность базы."""
+    rows = [t for t in message.topic_views() if t.status not in ("resolved", "closed")]
+    rows.sort(key=lambda t: not t.attended)  # темы пользователя сверху, порядок внутри прежний
+    return templates.TemplateResponse(
+        request, "topics.html", {"topics": rows, "fill": archives.status()}
+    )
+
+
+@router.post("/topics/{topic_id}/close", dependencies=[Depends(require_user)])
+def close_topic(request: Request, topic_id: int):
+    """Оператор закрывает тему: она уедет в архив при следующей архивации."""
+    # заголовок ставит только htmx со своей страницы: простая чужая форма так не умеет
+    if "HX-Request" not in request.headers or not 0 < topic_id <= MAX_ID:
+        raise HTTPException(400)
+    message.close_topic(topic_id)
+    return open_topics(request)
 
 
 @router.get("/sessions", dependencies=[Depends(require_user)])
 def sessions(request: Request):
     """Фрагмент со списком сессий: живые сверху, затем недавние закрытые."""
-    rows = sorted(registry.list_sessions(), key=lambda s: (s.status != "online", -s.id))[:30]
+    rows = registry.top_sessions()
     return templates.TemplateResponse(request, "sessions.html", {"sessions": rows})
 
 
 @router.get("/log", dependencies=[Depends(require_user)])
-def log(request: Request, topic: str = "", agent: str = "", days: str = ""):
+def log(request: Request, topic: str = "", agent: str = "", days: str = "", archive: str = ""):
+    source = archive or None
     filters = {
         "topic_id": _number("topic", topic),
         "agent_id": agent or None,
         "since": utcnow() - timedelta(days=n) if (n := _number("days", days, 3650)) else None,
     }
-    messages = message.history(200, **filters)
+    messages = message.history_views(200, source, **filters)
     return templates.TemplateResponse(
         request,
         "log.html",
         {
             "rows": message.as_tree(messages, newest_first=True),
-            "topics": {t.id: t for t in message.list_topics()},
-            "shown": message.token_stats(**filters),  # по фильтру, а не только последние 200
-            "total": message.token_stats(),
+            "topics": {t.id: t for t in message.topic_views(source)},
+            "shown": message.token_stats(
+                source, **filters
+            ),  # по фильтру, а не только последние 200
+            "total": message.token_stats(source),
         },
     )

@@ -2,12 +2,14 @@
 from datetime import datetime
 
 # import engine
-from sqlalchemy import (  # type: ignore
+from sqlalchemy import (
+    # type: ignore
     CheckConstraint,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
     UniqueConstraint,
+    false,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship  # type: ignore
 
@@ -43,6 +45,7 @@ class AgentSession(Base):
     __table_args__ = (
         UniqueConstraint("id", "agent_id"),
         Index("session_lease", "ended_at", "lease_expires_at"),
+        {"sqlite_autoincrement": True},
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -53,6 +56,9 @@ class AgentSession(Base):
     token_hash: Mapped[str | None]  # sha256 токена сессии; сам токен хранится только у клиента
     callback_url: Mapped[str | None]  # куда стучать о новых письмах; пусто — только опрос
     pid: Mapped[int | None]  # только справочно: online определяется статусом и lease
+    # сессия, где с агентом работает человек. Задаётся при регистрации и не меняется, поэтому
+    # пометка письма берётся отсюда. Только для глаз человека: агентам не отдаётся
+    attended: Mapped[bool] = mapped_column(default=False, server_default=false())
     started_at: Mapped[datetime]
     last_activity_at: Mapped[datetime]
     lease_expires_at: Mapped[datetime]  # после этого момента сессия считается offline
@@ -69,6 +75,7 @@ class Topic(Base):
     __table_args__ = (
         CheckConstraint(_in("status", TopicStatus), name="status_valid"),
         CheckConstraint(_in("priority", TopicPriority), name="priority_valid"),
+        {"sqlite_autoincrement": True},
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -80,6 +87,8 @@ class Topic(Base):
     priority: Mapped[str] = mapped_column(default=TopicPriority.NORMAL)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     closed_at: Mapped[datetime | None]
+    # открыта из attended-сессии. Хранится здесь: у темы записана роль автора, а не сессия
+    attended: Mapped[bool] = mapped_column(default=False, server_default=false())
 
 
 class Message(Base):
@@ -90,6 +99,11 @@ class Message(Base):
         ForeignKeyConstraint(
             ["sender_session_id", "sender_id"], ["agent_sessions.id", "agent_sessions.agent_id"]
         ),
+        # без индексов inbox перебирает всю таблицу для каждого письма (квадрат от их числа)
+        Index("ix_messages_topic", "topic_id", "sender_session_id", "created_at"),
+        Index("ix_messages_reply", "reply_to", "topic_id"),
+        Index("ix_messages_sender", "sender_session_id", "sender_id"),
+        {"sqlite_autoincrement": True},
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -111,6 +125,8 @@ class Recipient(Base):
         ForeignKeyConstraint(
             ["session_id", "agent_id"], ["agent_sessions.id", "agent_sessions.agent_id"]
         ),
+        Index("ix_recipients_agent", "agent_id", "session_id"),
+        Index("ix_recipients_session", "session_id", "agent_id"),
     )
 
     message_id: Mapped[int] = mapped_column(ForeignKey("messages.id"), primary_key=True)
@@ -121,7 +137,10 @@ class Recipient(Base):
 
 class Attachment(Base):
     __tablename__ = "attachments"
-    __table_args__ = (CheckConstraint(_in("kind", AttachmentKind), name="kind_valid"),)
+    __table_args__ = (
+        CheckConstraint(_in("kind", AttachmentKind), name="kind_valid"),
+        Index("ix_attachments_message", "message_id"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     message_id: Mapped[int] = mapped_column(ForeignKey("messages.id"))
