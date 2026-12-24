@@ -103,6 +103,8 @@ class ContextTopic(BaseModel):
     last_message_at: UtcDatetime | None = None
     last_sender_id: str | None = None
     waiting: int  # письма темы, где от роли ждут ответ и их ещё никто не взял
+    # тему уже ведут живые сессии роли, новой места нет (topic_sessions_per_role)
+    seat_taken: bool = False
 
 
 class AgentContext(BaseModel):

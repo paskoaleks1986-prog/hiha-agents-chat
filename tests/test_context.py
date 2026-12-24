@@ -44,6 +44,7 @@ def test_sender_recipient_listener_and_opener_see_the_topic(db) -> None:
             "last_message_at": got["topics"][0]["last_message_at"],
             "last_sender_id": "lead",
             "waiting": 1,
+            "seat_taken": False,
         }
     ]
     assert got["topics"][0]["last_message_at"].endswith("Z")
@@ -69,6 +70,22 @@ def test_waiting_drops_when_the_letter_is_taken(db) -> None:
     message.inbox(dba)
     assert _context("dba")["topics"][0]["waiting"] == 1
     assert _context("dba")["topics"][0]["messages"] == 2
+
+
+def test_topic_led_by_a_session_of_the_role_is_marked(db, monkeypatch) -> None:
+    lead, dba = _session("lead"), _session("dba")
+    taken, free = message.open_topic(lead, "занята"), message.open_topic(lead, "свободна")
+    message.send(lead, ["dba"], "x", topic_id=taken)
+    message.inbox(dba)  # dba держит письмо: место роли в теме занято
+    message.send(lead, ["dba"], "y", topic_id=free)
+    marks = {t["id"]: t["seat_taken"] for t in _context("dba")["topics"]}
+    assert marks == {taken: True, free: False}
+    assert {t["seat_taken"] for t in _context("lead")["topics"]} == {True}  # автор ведёт свои
+    registry.unregister_session(dba)  # сессия ушла — место свободно
+    assert not any(t["seat_taken"] for t in _context("dba")["topics"])
+    message.inbox(_session("dba"))
+    monkeypatch.setattr(get_settings().registry, "topic_sessions_per_role", 0)  # мест не считаем
+    assert not any(t["seat_taken"] for t in _context("dba")["topics"])
 
 
 def test_only_active_topics(db) -> None:

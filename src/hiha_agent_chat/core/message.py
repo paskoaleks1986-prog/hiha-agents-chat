@@ -190,6 +190,9 @@ def agent_context(agent_id: str) -> AgentContext:
     """
     agent = registry.get_agent(agent_id)
     total, topics = chat.role_topics(agent_id, CONTEXT_TOPICS)
+    if _per_role():
+        for topic in topics:
+            topic["seat_taken"] = len(chat.seats(topic["id"], agent_id)) >= _per_role()
     return AgentContext(
         agent_id=agent.id,
         role=agent.role,

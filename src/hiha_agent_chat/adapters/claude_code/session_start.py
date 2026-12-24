@@ -28,14 +28,18 @@ def _broker_url() -> str:
     return url.rstrip("/")
 
 
-def _topic_line(topic: dict, me: str) -> str:
+def _topic_line(topic: dict, me: str, seat: str) -> str:
+    """seat — что сказать о теме, которую уже ведёт сессия роли (пусто — ничего)."""
     opener = "ты" if topic["opened_by"] == me else one_line(str(topic["opened_by"]))
     parts = [topic["status"]]
     if topic["priority"] != "normal":
         parts.append(topic["priority"])
     parts += [f"открыл {opener}", f"писем {topic['messages']}"]
-    if topic["waiting"]:
+    taken = bool(seat and topic.get("seat_taken"))
+    if topic["waiting"] and not taken:  # письма занятой темы достанутся той, кто её ведёт
         parts.append(f"ждёт ответа: {topic['waiting']}")
+    if taken:
+        parts.append(seat)
     return f"- #{topic['id']} «{one_line(str(topic['title']))[:120]}» — {', '.join(parts)}"
 
 
@@ -47,16 +51,20 @@ def render(context: dict, source: str = "") -> str:
         lines.append(
             f"Разговор {SAME_SESSION[source]}, сессия брокера прежняя: начатое письмо вернёт inbox."
         )
-    if context["online_sessions"] > 1:
-        lines.append(
-            f"У роли {context['online_sessions']} сессий online: тему может вести другая из них."
-        )
+    # новая сессия мест в темах ещё не занимала: занятую тему ведёт другая. После /clear и сжатия
+    # сессия прежняя и место может быть её собственным; при единственной сессии роли оно её
+    if source not in SAME_SESSION:
+        seat = "ВЕДЁТ ДРУГАЯ СЕССИЯ ТВОЕЙ РОЛИ: не пиши в эту тему и не отвечай на её письма"
+    elif context["online_sessions"] > 1:
+        seat = "её ведёт одна из сессий твоей роли: если это не ты, брокер откажет в записи"
+    else:
+        seat = ""
     topics, total = context["topics"], context["topics_total"]
     if not topics:
         lines.append("Активных тем у роли нет.")
     else:
         lines.append(f"Активные темы роли ({total}):")
-        lines += [_topic_line(t, me) for t in topics]
+        lines += [_topic_line(t, me, seat) for t in topics]
         if total > len(topics):
             lines.append(f"…и ещё {total - len(topics)}: инструмент topics.")
         if any(t["opened_by"] == me for t in topics):

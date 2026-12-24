@@ -89,15 +89,35 @@ def test_every_source_gets_the_context_and_only_reads(hook, source) -> None:
 def test_own_topics_many_sessions_and_overflow(hook, monkeypatch) -> None:
     monkeypatch.setenv("AGENT_NAME", "lead")
     lead, _, _ = _topic()
-    _session("lead")
     message.set_topic_priority(lead, 1, "super")
     for n in range(message.CONTEXT_TOPICS + 1):
         message.open_topic(lead, f"тема {n}")
     text = hook()
     assert "— open, super, открыл ты, писем 1" in text and "ждёт ответа" not in text
-    assert "У роли 2 сессий online" in text
     assert f"Активные темы роли ({message.CONTEXT_TOPICS + 2}):" in text and "…и ещё 2" in text
     assert "закрывай итогом (close_topic)" in text
+
+
+def test_topic_led_by_another_session_is_marked_by_source(hook) -> None:
+    lead, dba, topic = _topic()
+    message.inbox(dba)  # тему ведёт эта сессия роли
+    free = message.open_topic(lead, "свободная")
+    message.send(lead, ["dba"], "y", topic_id=free)
+    message.send(lead, ["dba"], "ещё вопрос", topic_id=topic)  # ждёт ту, кто ведёт тему
+
+    def line(source: str, number: int) -> str:
+        text = hook(json.dumps({"source": source}))
+        return next(x for x in text.splitlines() if x.startswith(f"- #{number} "))
+
+    for source in ("startup", "resume", "fork"):  # новая сессия: занятая тема точно чужая
+        assert "ВЕДЁТ ДРУГАЯ СЕССИЯ ТВОЕЙ РОЛИ: не пиши" in line(source, topic)
+        assert "ждёт ответа" not in line(source, topic)
+        assert line(source, free).endswith("писем 1, ждёт ответа: 1")
+    for source in ("clear", "compact"):  # сессия прежняя и у роли одна: тема её собственная
+        assert line(source, topic).endswith("писем 2, ждёт ответа: 1")
+    _session("dba")
+    assert "одна из сессий твоей роли: если это не ты" in line("clear", topic)
+    assert "ждёт ответа" not in line("clear", topic)
 
 
 def test_foreign_text_stays_on_one_line_and_within_the_budget(hook) -> None:
