@@ -1,3 +1,4 @@
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import httpx
@@ -85,7 +86,7 @@ def test_channel_text_and_wait(agents) -> None:
     assert tester.wait(timeout=1) is None
     agents("dev")
     server_mcp.send(to=["tester"], text="ждёт", topic="t")
-    assert tester.wait(timeout=5) == [{"topic_id": 1, "count": 1}]
+    assert tester.wait(timeout=5) == [{"topic_id": 1, "count": 1, "full": False}]
 
 
 def _error(call) -> str:
@@ -154,6 +155,22 @@ def test_wait_counts_letters_without_taking_them(agents) -> None:
     assert server_mcp.wait(count=1, timeout=1) == "Ждёт писем: 1"
     assert server_mcp.wait(count=2, timeout=1) == "Ждёт писем: 1 из 2"
     assert "раз" in server_mcp.inbox()
+
+
+def test_wait_does_not_hope_for_answers_in_a_full_topic(agents, monkeypatch) -> None:
+    monkeypatch.setattr(get_settings().registry, "topic_message_limit", 2)
+    agents("tester").connect()
+    agents("dev")
+    server_mcp.send(to=["tester"], text="вопрос", topic="t")
+    agents("tester")
+    server_mcp.send(to=["dev"], text="мнение", reply_to=1)  # письмо 2: лимит
+    agents("dev")
+    started = time.monotonic()
+    answer = server_mcp.wait(count=2, timeout=20)
+    assert time.monotonic() - started < 5
+    assert "1 из 2" in answer and "#1" in answer and "close_topic" in answer
+    assert "мнение" in server_mcp.inbox()
+    server_mcp.close_topic(1, "итог")
 
 
 def test_given_role_updates_existing_agent(agents) -> None:

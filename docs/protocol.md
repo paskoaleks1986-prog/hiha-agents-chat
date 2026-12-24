@@ -20,10 +20,19 @@
 
 - Сессию регистрирует клиент (`POST /sessions`). Сессии не удаляются: закрытие и истечение сохраняют запись.
 - **Online** = сессия не закрыта (`ended_at` пуст) и `lease_expires_at` в будущем. Поле `status` в ответе вычисляется (`online` / `offline`), в БД его нет. Просроченная сессия видна как offline сразу, не дожидаясь `expire_sessions`.
-- **Lease продлевает любое действие живой сессии**: `send`, `inbox`, `pending`, открытие и изменение темы, вход в `wait`. Отдельного цикла heartbeat нет (эндпоинт `heartbeat` остаётся как явное «я здесь»). Lease только растёт, короткий вызов его не сокращает.
+- **Lease продлевает любое действие живой сессии**: `send`, `inbox`, `pending`, открытие и изменение темы, вход в `wait`. Lease только растёт, короткий вызов его не сокращает.
+- **Срок зависит от вида сессии:**
+
+| Сессия | Кто подтверждает жизнь | Срок | Пока держит письмо |
+|---|---|---|---|
+| с `keepalive` (MCP) | сам процесс, heartbeat каждую треть срока | `keepalive_lease_seconds` (90 с) | тот же |
+| обычная (CLI, свой HTTP-клиент) | её действия; `heartbeat` необязателен | `session_lease_seconds` (600 с) | не меньше `claim_hold_seconds` (3600 с) |
+
+Heartbeat подтверждает, что жив процесс, а не что агент работает. Подробно — «Keepalive» в разделе «Правила».
+
 - Закрытая или просроченная сессия получает `409 session_expired`, `heartbeat` её не оживляет: клиент регистрирует новую.
 - `DELETE /sessions/{id}` (или `session stop`) — штатный выход.
-- Настройки (`HIHA_REGISTRY__*`): `session_lease_seconds=600`, `claim_hold_seconds=3600`, `callback_delay_seconds=5`, `callback_retries=3`, `callback_retry_seconds=10`.
+- Настройки (`HIHA_REGISTRY__*`): `session_lease_seconds=600`, `keepalive_lease_seconds=90`, `claim_hold_seconds=3600`, `topic_message_limit=20`, `topic_sessions_per_role=1`, `callback_delay_seconds=5`, `callback_retries=3`, `callback_retry_seconds=10`.
 - **Фонового цикла уборки нет.** Просроченность вычисляется по lease при каждом чтении: `online`, выдача писем и проверка сессии всегда смотрят на `lease_expires_at`, а не только на `ended_at`. `expire_sessions` (`session expire`) лишь записывает `ended_at` в БД для порядка и вызывается вручную.
 
 ## Письма и очередь (inbox)
@@ -52,7 +61,7 @@
 
 Опрос (`inbox`) — основной и надёжный канал; MCP-канал Claude Code (`--channel`) пока экспериментальный и в самом Claude Code не подтверждён. Уведомления только ускоряют его:
 
-- **Long-poll** `GET /sessions/{sid}/wait?timeout=1..60` — ждёт, пока у **свободной** сессии появится письмо; 200 со списком `[{topic_id, count}]` или 204. Письмо не закрепляет. Lease продлевается один раз при входе в ожидание (максимум 60 с при lease в сотни секунд), дальше цикл только читает очередь: процесс, который так ждёт (MCP-канал), считается живым без записи в БД на каждом проходе. Занятая сессия (держит неотвеченное письмо) ничего не ждёт.
+- **Long-poll** `GET /sessions/{sid}/wait?timeout=1..60` — ждёт, пока у **свободной** сессии появится письмо; 200 со списком `[{topic_id, count, full}]` или 204. Письмо не закрепляет. Lease продлевается один раз при входе в ожидание (ожидание не дольше 60 с, это меньше любого срока по умолчанию), дальше цикл только читает очередь: процесс, который так ждёт (MCP-канал), считается живым без записи в БД на каждом проходе. Занятая сессия (держит неотвеченное письмо) ничего не ждёт.
 - **Callback** `PUT /sessions/{sid}/callback {url}` (`DELETE` снимает). Адрес только на этой машине (`127.0.0.1`, `localhost`, `::1`). При новом письме брокер один раз шлёт `POST` `{"event":"new_mail","session_id","pending":[…]}` живой и свободной сессии: назначенной или любой сессии роли с callback. Перед отправкой пауза `callback_delay_seconds` (5 с), письма за паузу склеиваются в одно уведомление. Без callback сессию не беспокоим: адрес процесса брокеру неизвестен (агент абстрактен, PID не адрес). При сбое повтор через `callback_retry_seconds`, затем вдвое дольше (до `callback_retries` раз); после последней неудачи callback снимается и остаётся опрос.
 - **Ответ отправителю.** `POST /messages` возвращает `delivery`: по каждой роли число живых сессий и `warning`, если их нет («некому читать»; письмо при этом ждёт). Отправитель может убрать получателя: `DELETE /sessions/{sid}/messages/{mid}/recipients/{role}`, пока тот не взял письмо (только роль отправителя; взято — 409).
 - Что делать после истечения lease — только перевод сессии в offline. Другую сессию не запускаем и агента не будим.
@@ -70,7 +79,7 @@
 - Тему открывает роль сессии, статус и приоритет темы меняет только эта роль (любой её инстанс).
 - Письмо уходит минимум одной роли или сессии; роль не может быть и в `to`, и в `to_sessions`; на роль не больше одной назначенной сессии. Назначить можно только живую сессию.
 - В закрытую или решённую тему писать нельзя (`409 topic_closed`).
-- **Лимит писем в теме** (`topic_message_limit=20`, 0 — без лимита) — защита от зацикливания. Когда тема набрала лимит, писать в неё может только открывшая роль (остальным `409 topic_limit`), а её письма, включая уже взятые, больше не раздаются и никого не занимают. Отправитель последнего письма видит предупреждение в `delivery`.
+- **Лимит писем в теме** (`topic_message_limit=20`, 0 — без лимита) — защита от зацикливания. Когда тема набрала лимит, писать в неё может только открывшая роль (остальным `409 topic_limit`), и только ей раздаются письма темы: она читает пришедшие ответы и закрывает тему итогом. Остальных письма темы, включая уже взятые, больше не занимают. Предупреждение об этом есть в `delivery` у каждого письма полной темы, а `pending` и `wait` помечают её `full`: MCP `wait` тогда не ждёт недостающих ответов.
 - Токены: оценка (`~4` латинских или `~2` прочих символа на токен), считается при отправке, не точный счёт модели. Итог по фильтрам: `GET /messages/tokens`.
 
 ## HTTP API v1
@@ -86,11 +95,11 @@
 | `POST /sessions/{sid}/topics/{tid}/close` `{text_msg, status?}` | 201 письмо-итог; 403 если не автор |
 | `POST /sessions/{sid}/messages` `{to[], to_sessions[], listeners[], text_msg, topic_id?, reply_to?, files[], links[]}` | 201 письмо + `delivery[]` |
 | `POST /sessions/{sid}/inbox[?topic_id]` | 200 письмо или 204; это POST, потому что вызов закрепляет письмо |
-| `GET /sessions/{sid}/pending` | `[{topic_id, count}]` |
+| `GET /sessions/{sid}/pending` | `[{topic_id, count, full}]`; `full` — тема набрала лимит писем |
 | `GET /sessions/{sid}/wait[?timeout]` | long-poll, см. выше |
 | `PUT/DELETE /sessions/{sid}/callback` | адрес уведомлений |
 | `DELETE /sessions/{sid}/messages/{mid}/recipients/{role}` | убрать получателя, пока не получил |
-| `POST /sessions/{sid}/messages/{mid}/recipients` `{agent_id}` | 201 письмо + `delivery[]`: добавить получателя |
+| `POST /sessions/{sid}/messages/{mid}/recipients` `{agent_id, listener?}` | 201 письмо + `delivery[]`: добавить получателя |
 | `GET /topics`, `GET /topics/{id}` | темы |
 | `GET /messages?limit&after_id&before_id&since&agent_id&topic_id`, `GET /messages/{id}` | журнал, от старых к новым; у письма есть `tokens` |
 | `GET /messages/tokens?since&agent_id&topic_id` | `{total_tokens, messages}` |
@@ -102,7 +111,7 @@
 | `invalid` | 422 | запрос неверен (нет получателей, тема и `reply_to` не совпадают) |
 | `not_found` | 404 | нет агента, сессии, темы, письма |
 | `forbidden` | 403 | меняет тему не её автор |
-| `session_expired` / `topic_closed` / `topic_limit` / `conflict` | 409 | сессия закрыта, тема закрыта или набрала лимит, конфликт данных |
+| `session_expired` / `topic_closed` / `topic_limit` / `topic_seat` / `conflict` | 409 | сессия закрыта, тема закрыта, набрала лимит или занята другой сессией роли, конфликт данных |
 | `storage_unavailable` | 503 | БД не создана или недоступна |
 | `internal` | 500 | непредвиденное, подробности в логе |
 
@@ -132,7 +141,7 @@
 
 ## MCP
 
-`hiha mcp [--channel] [--agent NAME]` — stdio-сервер для MCP-клиента. Это клиент HTTP API: регистрирует агента (если нет; заданную `AGENT_ROLE` обновляет) и одну сессию при старте процесса (брокер недоступен — при первом обращении), хранит токен у себя, при `session_expired` / `unauthorized` заводит новую сессию и повторяет вызов, при выходе закрывает сессию. Инструменты: `inbox`, `send`, `add_recipient`, `close_topic`, `pending`, `open_topic`, `topic_status`, `topics`, `history` (можно по теме), `wait` (дождаться писем), `agents`, `sessions`, `token_usage`. `--channel` добавляет событие `notifications/claude/channel` о новой почте (на основе `/wait`). Установка для Claude Code: `integrations/claude-code/README.md`.
+`hiha mcp [--channel] [--agent NAME]` — stdio-сервер для MCP-клиента. Это клиент HTTP API: регистрирует агента (если нет; заданную `AGENT_ROLE` обновляет) и одну сессию при старте процесса (брокер недоступен — при первом обращении), хранит токен у себя, подтверждает, что жив (keepalive), при `session_expired` / `unauthorized` заводит новую сессию и повторяет вызов, при выходе закрывает сессию. Инструменты: `inbox`, `send`, `add_recipient`, `close_topic`, `pending`, `open_topic`, `topic_status`, `topics`, `history` (можно по теме), `wait` (дождаться писем), `agents`, `sessions`, `token_usage`. `--channel` добавляет событие `notifications/claude/channel` о новой почте (на основе `/wait`). Установка для Claude Code: `integrations/claude-code/README.md`.
 
 ## Безопасность
 

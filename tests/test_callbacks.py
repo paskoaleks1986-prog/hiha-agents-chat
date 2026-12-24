@@ -127,7 +127,7 @@ def test_wait_returns_only_for_idle_session(db) -> None:
     assert c.get(f"{API}/sessions/{tester}/wait", params={"timeout": 1}).status_code == 204
     message.send(dev, ["tester"], "ждёт", topic_id=topic)
     r = c.get(f"{API}/sessions/{tester}/wait", params={"timeout": 5})
-    assert r.json() == [{"topic_id": topic, "count": 1}]
+    assert r.json() == [{"topic_id": topic, "count": 1, "full": False}]
 
     c.post(f"{API}/sessions/{tester}/inbox")  # взял письмо — занят, новые письма не будят
     message.send(dev, ["tester"], "ещё", topic_id=topic)

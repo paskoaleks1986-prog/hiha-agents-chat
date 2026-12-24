@@ -42,11 +42,20 @@ tokens.py          оценка токенов
 ## Модель данных
 
 - `agents(id, role, soul)` — роль.
-- `agent_sessions(id, agent_id, runtime_session_id, cwd, token_hash, callback_url, pid, started_at, last_activity_at, lease_expires_at, ended_at)` — инстанс роли. Живость не флагом: `ended_at IS NULL` и lease в будущем.
-- `topics(id, title, opened_by, status, priority, created_at, closed_at)` — статусы `open`, `in_progress`, `postponed`, `resolved`, `closed`; приоритеты `normal`, `super`.
+- `agent_sessions(id, agent_id, runtime_session_id, cwd, token_hash, callback_url, pid, attended, keepalive, started_at, last_activity_at, lease_expires_at, ended_at)` — инстанс роли. Живость не флагом: `ended_at IS NULL` и lease в будущем. `keepalive` — жизнь подтверждает сам клиент (MCP), срок короткий; `attended` — с сессией работает человек.
+- `topics(id, title, opened_by, status, priority, created_at, closed_at, attended, closing_message_id)` — статусы `open`, `in_progress`, `postponed`, `resolved`, `closed`; приоритеты `normal`, `super`. `closing_message_id` — письмо-итог.
 - `messages(id, topic_id, reply_to, sender_id, sender_session_id, text_msg, tokens, created_at)`. Составные внешние ключи: ответ только внутри своей темы, сессия-отправитель принадлежит роли-отправителю.
-- `recipients(message_id, agent_id, session_id, read_at)` — получатель (роль); сессия заполняется при назначении или взятии, `read_at` — когда сессия получила письмо.
+- `recipients(message_id, agent_id, session_id, read_at, need_answer)` — получатель (роль); сессия заполняется при назначении или взятии, `read_at` — когда сессия получила письмо; `need_answer=false` — слушатель.
 - `attachments(id, message_id, kind[file|web], target)`, `users(login, password)` (только монитор).
+
+## Жизнь сессии
+
+Срок задаёт `core/registry.py`, продлевает один запрос в `storage/repositories/registry.py` (`extend_lease`): он сам различает вид сессии.
+
+- **MCP (`keepalive`)**: поток в `transports/mcp/broker.py` шлёт heartbeat каждую треть `keepalive_lease_seconds` (90 с). Убитый процесс освобождает письмо и место роли в теме через этот срок. Поток останавливается при штатном выходе и при смерти runtime (сменился родитель процесса).
+- **CLI и свой HTTP-клиент**: живут по действиям, `session_lease_seconds`; с письмом на руках — не меньше `claim_hold_seconds`.
+- **Рестарт брокера**: `main.py` при старте даёт недавно истёкшим keepalive-сессиям один новый срок, чтобы живые сохранили номер и письма.
+- Heartbeat не меняет `last_activity_at`: по нему видно, что процесс жив, а агент молчит. Письмо у такого агента перехватывается через `claim_hold_seconds`.
 
 ## Архивы
 

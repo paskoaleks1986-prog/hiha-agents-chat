@@ -214,11 +214,16 @@ def test_full_topic_breaks_the_loop_and_holds_nobody(db, monkeypatch) -> None:
     last = message.send(b, ["alice"], "и тебе", reply_to=taken.id)  # письмо 4: лимит
 
     assert "limit of 4" in message.delivery_status(last)[0].warning
-    assert message.inbox(a) is None and message.pending(a) == {}
+    assert message.delivery_status(last)[0].online_sessions == 1
+    # открывшая роль видит последний ответ, иначе ждала бы его впустую; остальные свободны
+    assert message.wait_ready(a) == {topic: 1} and message.inbox(a).id == last
     assert message.wait_ready(b) is None and chat.holds_claim(b, limit=4) is False
     with pytest.raises(errors.TopicLimit):
         message.send(b, ["alice"], "ещё", topic_id=topic)
-    message.send(a, ["bob"], "итог", topic_id=topic)  # открывшая роль завершает
+    unread = message.send(a, ["bob"], "итог", topic_id=topic)  # открывшая роль завершает
+    assert message.delivery_status(unread)[0].online_sessions == 0
+    assert message.inbox(b) is None and message.pending(b) == {}
+    assert message.inbox(a) is None  # ответила — свободна
     message.set_topic_status(a, topic, TopicStatus.RESOLVED)
 
     task = message.send(a, ["bob"], "дело", topic_id=other)  # другие темы не задеты

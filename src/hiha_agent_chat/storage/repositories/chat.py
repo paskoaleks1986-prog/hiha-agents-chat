@@ -461,8 +461,9 @@ def _waiting(
     - брошенное: письмо ДРУГОЙ сессии, которая закрыта, у которой истёк lease или которая держит
       письмо дольше `hold`. Своё просроченное письмо сессии не возвращается ни как своё, ни как
       брошенное: иначе она и перехватившая его сессия считали бы письмо своим одновременно.
-    Тема, набравшая `limit` писем (0 — без лимита), не раздаётся вовсе: так цикл обрывается и
-    никто не остаётся с письмом, на которое нельзя ответить.
+    Тема, набравшая `limit` писем (0 — без лимита), раздаётся только открывшей её роли: ей
+    подводить итог, и пришедшие ответы она должна увидеть. Остальные писать уже не могут, поэтому
+    цикл обрывается и никто не остаётся с письмом, на которое нельзя ответить.
     и во всех случаях владелец ещё не ответил в этой теме после того, как взял письмо.
     Тема должна быть активной. `taken` — темы, где места роли заняты (см. _taken): их письма мне не
     идут, кроме слушательских и тех, что держатель не обработал за `hold`.
@@ -518,7 +519,7 @@ def _waiting(
         # «есть ли в теме письмо номер limit» стоит O(limit); count(*) пересчитывал бы всю тему
         # для каждого письма
         last = select(other.id).where(other.topic_id == Message.topic_id).offset(limit - 1).limit(1)
-        query = query.where(~last.exists())
+        query = query.where(or_(Topic.opened_by == role, ~last.exists()))
     return query
 
 
@@ -621,6 +622,24 @@ def pending(
     for _, msg in rows:
         counts[msg.topic_id] += 1
     return dict(counts)
+
+
+def full_topics(topic_ids: Sequence[int], limit: int) -> set[int]:
+    """Какие из тем набрали `limit` писем (0 — без лимита)."""
+    if not limit:
+        return set()
+    full: set[int] = set()
+    with SyncSessionFactory() as db:
+        for start in range(0, len(topic_ids), 500):  # у SQLite есть предел параметров запроса
+            full.update(
+                db.scalars(
+                    select(Message.topic_id)
+                    .where(Message.topic_id.in_(topic_ids[start : start + 500]))
+                    .group_by(Message.topic_id)
+                    .having(func.count(Message.id) >= limit)
+                )
+            )
+    return full
 
 
 # --- просмотр ---

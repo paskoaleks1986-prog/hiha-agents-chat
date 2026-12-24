@@ -175,12 +175,17 @@ def take_next(session_id: Id, topic_id: OptId = None):
     return msg
 
 
+def _pending_out(counts: dict[int, int]) -> list[PendingOut]:
+    full = message.full_topics(list(counts))
+    return [PendingOut(topic_id=t, count=n, full=t in full) for t, n in sorted(counts.items())]
+
+
 @router.get(
     "/sessions/{session_id}/pending", dependencies=[Authed], response_model=list[PendingOut]
 )
 def pending(session_id: Id):
     """Сколько писем ждёт сессию по темам. Ничего не закрепляет."""
-    return [PendingOut(topic_id=t, count=n) for t, n in sorted(message.pending(session_id).items())]
+    return _pending_out(message.pending(session_id))
 
 
 @router.get("/sessions/{session_id}/wait", dependencies=[Authed], response_model=list[PendingOut])
@@ -198,7 +203,7 @@ async def wait(session_id: Id, timeout: Annotated[int, Query(ge=1, le=60)] = 30)
         counts = await asyncio.to_thread(message.wait_ready, session_id, touch)
         touch = False
         if counts:
-            return [PendingOut(topic_id=t, count=n) for t, n in sorted(counts.items())]
+            return await asyncio.to_thread(_pending_out, counts)
         if loop.time() >= deadline:
             return Response(status_code=204)
         await asyncio.sleep(min(1.0, max(0.0, deadline - loop.time())))
