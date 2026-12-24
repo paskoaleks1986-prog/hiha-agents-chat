@@ -1,4 +1,4 @@
-# запуск: hiha_agent_chat server start
+# запуск: hiha server start
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -6,6 +6,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from hiha_agent_chat import __version__, monitor
 from hiha_agent_chat.config import get_settings
+from hiha_agent_chat.core import archive
 from hiha_agent_chat.db.init import init_db
 from hiha_agent_chat.errors import log
 from hiha_agent_chat.transports.http import errors, messages, registry
@@ -18,7 +19,33 @@ async def lifespan(app: FastAPI):
     except Exception:
         log.critical("Cannot initialise the database at %s", get_settings().storage.resolved_path)
         raise  # без БД сервер не должен подниматься
+    _archive_if_full()
     yield
+
+
+def _archive_if_full() -> None:
+    """Порог писем достигнут — убираем завершённые темы до того, как начнём принимать запросы.
+
+    Сбой архивации не мешает запуску. Печатаем в консоль: владелец должен видеть, куда ушли темы.
+    """
+    try:
+        result = archive.run_if_full()
+        state = archive.status()
+    except Exception:
+        log.exception("Automatic archiving failed")
+        print("Archiving failed, the server starts with the full database", flush=True)
+        return
+    if result:
+        print(
+            f"Archived {result.topics} topics, {result.messages} messages to {result.path}",
+            flush=True,
+        )
+    if state.crowded:
+        print(
+            f"Open topics still hold {state.messages - state.finished_messages} of {state.limit} "
+            "messages: close the ones that are no longer needed",
+            flush=True,
+        )
 
 
 app = FastAPI(

@@ -27,7 +27,7 @@ def dispatch(args, rest: list[str]) -> bool:
 
     if args.command == "user":
         if args.user_command != "add":
-            print("usage: hiha_agent_chat user add [login]")
+            print("usage: hiha user add [login]")
             return True
         from hiha_agent_chat.storage.repositories import user
 

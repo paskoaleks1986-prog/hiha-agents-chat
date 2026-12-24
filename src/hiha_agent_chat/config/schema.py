@@ -18,10 +18,20 @@ class StorageSettings(BaseModel):
     backend: str = "sqlite"
     path: Path = DEFAULT_HOME / "db_hiha.db"
     wal: bool = True
+    # куда складывать архивы; пусто — папка archive рядом с базой
+    archive_dir: Path | None = None
+    # порог писем: при старте сервера, достигнув его, завершённые темы уезжают в архив. 0 — никогда
+    archive_after_messages: int = Field(default=10_000, ge=0)
 
     @property
     def resolved_path(self) -> Path:
         return self.path.expanduser().resolve()
+
+    @property
+    def resolved_archive_dir(self) -> Path:
+        if self.archive_dir is None:
+            return self.resolved_path.parent / "archive"
+        return self.archive_dir.expanduser().resolve()
 
     @property
     def db_url(self) -> str:

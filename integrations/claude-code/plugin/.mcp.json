@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "broker": {
-      "command": "hiha_agent_chat",
+      "command": "hiha",
       "args": [
         "mcp",
         "--channel"

@@ -1,12 +1,13 @@
 import pytest
 
 from hiha_agent_chat.cli import main
+from hiha_agent_chat.config import get_settings
 
 
 @pytest.fixture
 def run(monkeypatch, capsys):
     def _run(*argv: str) -> str:
-        monkeypatch.setattr("sys.argv", ["hiha_agent_chat", *argv])
+        monkeypatch.setattr("sys.argv", ["hiha", *argv])
         main()
         return capsys.readouterr().out
 
@@ -78,3 +79,16 @@ def test_log_of_one_topic_reads_in_order(db, run) -> None:
     assert out.index("начало") < out.index("конец")
     everything = run("log")  # без темы по-прежнему новые сверху
     assert everything.index("конец") < everything.index("начало")
+
+
+def test_database_commands_name_the_topics_that_leave(db, run, tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(get_settings().storage, "archive_dir", tmp_path / "archive")
+    run("agent", "add", "dev", "--role", "r")
+    run("session", "start", "dev")
+    run("topic", "open", "1", "старый вопрос")
+    run("send", "1", "x", "--to", "dev", "-t", "1")
+    assert "уедет при следующей архивации" in run("db", "topic", "close", "1")
+    status = run("db", "status")
+    assert "#1  старый вопрос" in status and "Уедут в архив" in status
+    assert "#1  старый вопрос" in run("db", "archive")
+    assert "test-" in run("db", "archive", "list")

@@ -10,6 +10,7 @@ from collections import defaultdict
 from datetime import UTC, timedelta
 
 from hiha_agent_chat.config import get_settings
+from hiha_agent_chat.core import archive as archives
 from hiha_agent_chat.core import notify, registry
 from hiha_agent_chat.models import TopicPriority, TopicStatus
 from hiha_agent_chat.schemas.cli import MessageOut, TopicOut
@@ -39,6 +40,11 @@ def set_topic_status(session_id: int, topic_id: int, status: TopicStatus) -> Non
 def set_topic_priority(session_id: int, topic_id: int, priority: TopicPriority) -> None:
     role = registry.heartbeat(session_id).agent_id
     chat.set_priority(topic_id, priority, by=role)
+
+
+def close_topic(topic_id: int) -> None:
+    """Оператор закрывает любую тему (забытую, зациклившуюся). Агенты — только через статус."""
+    chat.close_topic(topic_id)
 
 
 def send(session_id: int, to: list[str], text_msg: str, **kwargs) -> int:
@@ -115,12 +121,17 @@ def pending(session_id: int) -> dict[int, int]:
 # --- чтение без сессии (журнал, список тем) ---
 
 
-def list_topics() -> list[TopicOut]:
-    return chat.topics()
+def _source(archive: str | None) -> dict:
+    """Откуда читать: рабочая база (по умолчанию) или архив по имени."""
+    return {"sessions": archives.sessions_of(archive)} if archive else {}
 
 
-def get_topic(topic_id: int) -> TopicOut:
-    return chat.get_topic(topic_id)
+def list_topics(archive: str | None = None) -> list[TopicOut]:
+    return chat.topics(**_source(archive))
+
+
+def get_topic(topic_id: int, archive: str | None = None) -> TopicOut:
+    return chat.get_topic(topic_id, **_source(archive))
 
 
 def get_message(message_id: int) -> MessageOut:
@@ -135,14 +146,14 @@ def _utc_since(filters: dict) -> dict:
     return filters
 
 
-def history(limit: int | None = 50, **filters) -> list[MessageOut]:
+def history(limit: int | None = 50, archive: str | None = None, **filters) -> list[MessageOut]:
     """Журнал писем от старых к новым. filters: after_id, before_id, since, agent_id, topic_id."""
-    return chat.fetch(limit=limit, **_utc_since(filters))
+    return chat.fetch(limit=limit, **_source(archive), **_utc_since(filters))
 
 
-def token_stats(**filters) -> TokenStats:
+def token_stats(archive: str | None = None, **filters) -> TokenStats:
     """Оценка токенов в письмах по фильтрам журнала (без after_id/before_id/limit)."""
-    total, count = chat.token_stats(**_utc_since(filters))
+    total, count = chat.token_stats(**_source(archive), **_utc_since(filters))
     return TokenStats(total_tokens=total, messages=count)
 
 

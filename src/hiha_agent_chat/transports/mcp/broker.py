@@ -70,7 +70,7 @@ class Broker:
             return self.client.request(method, API + path, headers=headers, **kwargs)
         except httpx.TransportError:
             raise BrokerError(
-                f"Broker is not reachable at {self.base_url}; is `hiha_agent_chat server start` running?",
+                f"Broker is not reachable at {self.base_url}; is `hiha server start` running?",
                 "unreachable",
             ) from None
 

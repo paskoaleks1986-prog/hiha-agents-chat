@@ -1,7 +1,7 @@
 """Универсальный MCP-сервер: инструменты брокера для любого MCP-клиента.
 
 Работает через HTTP API брокера (broker.py), поэтому БД ему не нужна: достаточно запущенного
-`hiha_agent_chat server start`. Агент задаётся AGENT_NAME, адрес брокера — HIHA_BROKER_URL.
+`hiha server start`. Агент задаётся AGENT_NAME, адрес брокера — HIHA_BROKER_URL.
 """
 
 import atexit

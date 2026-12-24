@@ -43,6 +43,7 @@ class AgentSession(Base):
     __table_args__ = (
         UniqueConstraint("id", "agent_id"),
         Index("session_lease", "ended_at", "lease_expires_at"),
+        {"sqlite_autoincrement": True},
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -69,6 +70,7 @@ class Topic(Base):
     __table_args__ = (
         CheckConstraint(_in("status", TopicStatus), name="status_valid"),
         CheckConstraint(_in("priority", TopicPriority), name="priority_valid"),
+        {"sqlite_autoincrement": True},
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -90,6 +92,11 @@ class Message(Base):
         ForeignKeyConstraint(
             ["sender_session_id", "sender_id"], ["agent_sessions.id", "agent_sessions.agent_id"]
         ),
+        # без индексов inbox перебирает всю таблицу для каждого письма (квадрат от их числа)
+        Index("ix_messages_topic", "topic_id", "sender_session_id", "created_at"),
+        Index("ix_messages_reply", "reply_to", "topic_id"),
+        Index("ix_messages_sender", "sender_session_id", "sender_id"),
+        {"sqlite_autoincrement": True},
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -111,6 +118,8 @@ class Recipient(Base):
         ForeignKeyConstraint(
             ["session_id", "agent_id"], ["agent_sessions.id", "agent_sessions.agent_id"]
         ),
+        Index("ix_recipients_agent", "agent_id", "session_id"),
+        Index("ix_recipients_session", "session_id", "agent_id"),
     )
 
     message_id: Mapped[int] = mapped_column(ForeignKey("messages.id"), primary_key=True)
@@ -121,7 +130,10 @@ class Recipient(Base):
 
 class Attachment(Base):
     __tablename__ = "attachments"
-    __table_args__ = (CheckConstraint(_in("kind", AttachmentKind), name="kind_valid"),)
+    __table_args__ = (
+        CheckConstraint(_in("kind", AttachmentKind), name="kind_valid"),
+        Index("ix_attachments_message", "message_id"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     message_id: Mapped[int] = mapped_column(ForeignKey("messages.id"))

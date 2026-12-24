@@ -69,3 +69,8 @@ class SentOut(MessageOut):
 class PendingOut(BaseModel):
     topic_id: int
     count: int
+
+
+class ArchiveOut(BaseModel):
+    name: str
+    size: int  # байт

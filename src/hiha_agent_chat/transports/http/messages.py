@@ -10,9 +10,11 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query, Response
 
+from hiha_agent_chat.core import archive as archives
 from hiha_agent_chat.core import message
 from hiha_agent_chat.schemas.cli import MessageOut, TopicOut
 from hiha_agent_chat.schemas.message import (
+    ArchiveOut,
     MessageIn,
     PendingOut,
     SentOut,
@@ -25,14 +27,20 @@ from hiha_agent_chat.transports.http.params import Authed, Id, OptId
 router = APIRouter(prefix="/api/v1", tags=["messages"])
 
 
+@router.get("/archives", response_model=list[ArchiveOut])
+def list_archives():
+    """Архивы этой базы, свежие сверху. Имя передаётся в `?archive=` на чтении."""
+    return [ArchiveOut(name=a.name, size=a.size) for a in archives.list_archives()]
+
+
 @router.get("/topics", response_model=list[TopicOut])
-def list_topics():
-    return message.list_topics()
+def list_topics(archive: str | None = None):
+    return message.list_topics(archive)
 
 
 @router.get("/topics/{topic_id}", response_model=TopicOut)
-def get_topic(topic_id: Id):
-    return message.get_topic(topic_id)
+def get_topic(topic_id: Id, archive: str | None = None):
+    return message.get_topic(topic_id, archive)
 
 
 @router.get("/messages", response_model=list[MessageOut])
@@ -43,10 +51,12 @@ def history(
     since: datetime | None = None,
     agent_id: str | None = None,
     topic_id: int | None = None,
+    archive: str | None = None,
 ):
     """Журнал писем от старых к новым (последние `limit`). agent_id — отправитель или получатель."""
     return message.history(
         limit,
+        archive,
         after_id=after_id,
         before_id=before_id,
         since=since,
@@ -60,9 +70,10 @@ def token_stats(
     since: datetime | None = None,
     agent_id: str | None = None,
     topic_id: OptId = None,
+    archive: str | None = None,
 ):
     """Оценка токенов в письмах: всего или по теме, агенту, периоду (фильтры как у журнала)."""
-    return message.token_stats(since=since, agent_id=agent_id, topic_id=topic_id)
+    return message.token_stats(archive, since=since, agent_id=agent_id, topic_id=topic_id)
 
 
 @router.get("/messages/{message_id}", response_model=MessageOut)

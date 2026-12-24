@@ -69,6 +69,17 @@ def set_status(topic_id: int, status: TopicStatus, by: str) -> None:
         topic.closed_at = utcnow() if status in TOPIC_FINAL_STATUSES else None
 
 
+def close_topic(topic_id: int) -> None:
+    """Закрытие оператором (CLI, монитор): он не участник темы, правило автора его не касается."""
+    with SyncSessionFactory.begin() as db:
+        topic = db.get(Topic, topic_id)
+        if topic is None:
+            raise NotFound(f"Topic {topic_id} not found")
+        if topic.status not in TOPIC_FINAL_STATUSES:
+            topic.status = TopicStatus.CLOSED
+            topic.closed_at = utcnow()
+
+
 def set_priority(topic_id: int, priority: TopicPriority, by: str) -> None:
     try:
         priority = TopicPriority(priority)
@@ -78,8 +89,8 @@ def set_priority(topic_id: int, priority: TopicPriority, by: str) -> None:
         _own_topic(db, topic_id, by).priority = priority
 
 
-def get_topic(topic_id: int) -> TopicOut:
-    with SyncSessionFactory() as db:
+def get_topic(topic_id: int, sessions=SyncSessionFactory) -> TopicOut:
+    with sessions() as db:
         topic = db.get(Topic, topic_id)
         if topic is None:
             raise NotFound(f"Topic {topic_id} not found")
@@ -94,8 +105,9 @@ def get_message(message_id: int) -> MessageOut:
         return MessageOut.model_validate(msg)
 
 
-def topics() -> list[TopicOut]:
-    with SyncSessionFactory() as db:
+def topics(sessions=SyncSessionFactory) -> list[TopicOut]:
+    """sessions — чья база: рабочая по умолчанию или архив (только чтение)."""
+    with sessions() as db:
         return [
             TopicOut.model_validate(t) for t in db.scalars(select(Topic).order_by(Topic.id.desc()))
         ]
@@ -252,8 +264,10 @@ def _waiting(role: str, me: int, now: datetime, hold: timedelta, limit: int = 0)
     )
     if limit:
         other = aliased(Message)
-        in_topic = select(func.count(other.id)).where(other.topic_id == Message.topic_id)
-        query = query.where(in_topic.scalar_subquery() < limit)
+        # «есть ли в теме письмо номер limit» стоит O(limit); count(*) пересчитывал бы всю тему
+        # для каждого письма
+        last = select(other.id).where(other.topic_id == Message.topic_id).offset(limit - 1).limit(1)
+        query = query.where(~last.exists())
     return query
 
 
@@ -377,19 +391,19 @@ def _filtered(
     return q
 
 
-def fetch(*, limit: int | None = None, **filters) -> list[MessageOut]:
+def fetch(*, limit: int | None = None, sessions=SyncSessionFactory, **filters) -> list[MessageOut]:
     """Лог для CLI и монитора, от старых к новым. filters: см. _filtered."""
     q = _filtered(select(Message).options(*_LOAD), **filters)
-    with SyncSessionFactory() as db:
+    with sessions() as db:
         rows = db.scalars(q.order_by(Message.id.desc()).limit(limit)).all()
         return [MessageOut.model_validate(m) for m in reversed(rows)]
 
 
-def token_stats(**filters) -> tuple[int, int]:
+def token_stats(sessions=SyncSessionFactory, **filters) -> tuple[int, int]:
     """(сумма токенов, число писем) по тем же фильтрам, что и у журнала."""
     q = _filtered(
         select(func.coalesce(func.sum(Message.tokens), 0), func.count(Message.id)), **filters
     )
-    with SyncSessionFactory() as db:
+    with sessions() as db:
         total, count = db.execute(q).one()
         return int(total), int(count)

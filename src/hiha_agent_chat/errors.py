@@ -89,7 +89,7 @@ def to_chat_error(exc: Exception) -> ChatError | None:
     if isinstance(exc, SQLAlchemyError):
         detail = str(getattr(exc, "orig", exc))
         if isinstance(exc, OperationalError) and "no such table" in detail:
-            message = "Database is not initialised; run `hiha_agent_chat db create`"
+            message = "Database is not initialised; run `hiha db create`"
         elif isinstance(exc, OperationalError) and ("locked" in detail or "busy" in detail):
             message = "Database is busy, try again"
         else:

@@ -3,6 +3,7 @@ import pydoc
 import sys
 import time
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Protocol
 
 from hiha_agent_chat.clock import to_local, utcnow
@@ -41,15 +42,20 @@ def fmt(msg: Message, width: int | None) -> str:
 
 
 def run(fetch: Fetch, argv: list[str] | None = None) -> None:
-    p = argparse.ArgumentParser(prog="hiha_agent_chat log")
+    p = argparse.ArgumentParser(prog="hiha log")
     p.add_argument("-n", type=int, help="сколько последних писем (по умолчанию 10)")
     p.add_argument("--days", type=int, help="за сколько дней")
     p.add_argument("--agent", help="только этот агент")
     p.add_argument("-t", "--topic", type=int, help="одна тема целиком, по порядку")
+    p.add_argument("--archive", help="читать из архива (имя из `db archive list`)")
     p.add_argument("--full", action="store_true", help="не обрезать текст")
     p.add_argument("--before", type=int, help="письма старше этого id")
     p.add_argument("-f", "--follow", action="store_true", help="ждать новые")
     args = p.parse_args(argv)
+    if args.archive and args.follow:
+        p.error("--follow makes no sense for an archive: it never changes")
+    if args.archive:
+        fetch = partial(fetch, archive=args.archive)
     if args.n is not None and args.n < 1:
         p.error("-n must be positive")
     if args.days is not None and not 0 < args.days <= 3650:

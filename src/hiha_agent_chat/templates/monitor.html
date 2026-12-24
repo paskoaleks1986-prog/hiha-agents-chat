@@ -14,8 +14,17 @@
   .sum { color: #555; margin: 0 0 8px }
 </style>
 
+<form method="get" action="/">
+  <label>база:
+    <select name="archive" onchange="this.form.submit()">
+      <option value="">рабочая</option>
+      {% for a in archives %}<option value="{{ a.name }}" {{ "selected" if a.name == archive }}>архив {{ a.name }}</option>{% endfor %}
+    </select>
+  </label>
+</form>
 <form hx-get="/log" hx-target="#log"
-      hx-trigger="load, change, every 2s [!document.getElementById('pause').checked]">
+      hx-trigger="load, change{% if not archive %}, every 2s [!document.getElementById('pause').checked]{% endif %}">
+  <input type="hidden" name="archive" value="{{ archive }}">
   <select name="topic">
     <option value="">все темы</option>
     {% for t in topics %}<option value="{{ t.id }}">{{ "! " if t.priority == "super" }}{{ t.title }} ({{ t.status }})</option>{% endfor %}
@@ -32,5 +41,14 @@
   <label><input type="checkbox" id="pause"> пауза</label>
   <a href="/logout">выйти</a>
 </form>
+{% if not archive %}
 <div hx-get="/sessions" hx-trigger="load, every 5s"></div>
+<div hx-get="/topics" hx-trigger="load, every 5s"></div>
+{% endif %}
 <div id="log"></div>
+<script>
+  // список тем обновляется раз в 5 с: запоминаем, был ли он раскрыт
+  let topicsOpen = false;
+  document.addEventListener('toggle', e => { if (e.target.tagName === 'DETAILS') topicsOpen = e.target.open }, true);
+  document.addEventListener('htmx:afterSwap', e => { const d = e.target.querySelector('details'); if (d) d.open = topicsOpen });
+</script>

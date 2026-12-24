@@ -15,7 +15,7 @@ from hiha_agent_chat.errors import StorageError, to_chat_error
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="hiha_agent_chat",
+        prog="hiha",
         description="HiHaAgentChat local agent message broker",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -31,6 +31,17 @@ def build_parser() -> argparse.ArgumentParser:
     db_commands = db.add_subparsers(dest="db_command")
     db_commands.add_parser("create", help="Create the database and tables")
     db_commands.add_parser("check", help="Show database state")
+    db_commands.add_parser("status", help="How full the database is and what would be archived")
+    archive = db_commands.add_parser(
+        "archive", help="Move finished topics to an archive file now; `archive list` shows files"
+    )
+    archive.add_subparsers(dest="archive_command").add_parser("list", help="List archive files")
+    topic = db_commands.add_parser("topic", help="Operator actions on topics")
+    topic.set_defaults(_help=topic.print_help)
+    close = topic.add_subparsers(dest="db_topic_command").add_parser(
+        "close", help="Close any topic; it leaves the database at the next archiving"
+    )
+    close.add_argument("topic_id", type=chat_cmds.id_arg, nargs="+")
     drop = db_commands.add_parser("drop", help="Delete the database file")
     drop.add_argument("-y", "--yes", action="store_true", help="Do not ask for confirmation")
     db_commands.add_parser("upgrade", help="Apply migrations up to head")
@@ -115,6 +126,27 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, rest: list[s
             print(f"FK:         {info['foreign_keys']}")
             print(f"Нет таблиц: {info['missing_tables'] or 'нет, всё на месте'}")
             raise SystemExit(0 if info["exists"] and not info["missing_tables"] else 1)
+        elif args.db_command == "status":
+            from hiha_agent_chat.cli import archive as archive_cmds
+
+            init_db()
+            archive_cmds.show_status()
+        elif args.db_command == "archive":
+            from hiha_agent_chat.cli import archive as archive_cmds
+
+            if args.archive_command == "list":
+                archive_cmds.list_files()
+            else:
+                init_db()
+                archive_cmds.archive_now()
+        elif args.db_command == "topic":
+            if args.db_topic_command is None:
+                args._help()
+                return
+            from hiha_agent_chat.cli import archive as archive_cmds
+
+            init_db()
+            archive_cmds.close_topics(args.topic_id)
         elif args.db_command == "drop":
             path = check_db()["path"]
             if not args.yes and input(f"Удалить {path}? [y/N] ").lower() != "y":

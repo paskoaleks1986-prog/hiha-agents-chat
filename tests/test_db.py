@@ -56,3 +56,32 @@ def test_migrations_match_models() -> None:
 
     init_db()
     migrate.check()  # упадёт, если в моделях есть изменения без миграции
+
+
+def test_queue_does_not_degrade_with_history(db) -> None:
+    """Без индексов на 5000 писем inbox и pending занимали десятки секунд."""
+    import time
+
+    from sqlalchemy import text
+
+    from hiha_agent_chat.core import message, registry
+    from hiha_agent_chat.db import sync_engine
+    from hiha_agent_chat.schemas.registry import AgentIn, SessionIn
+
+    registry.register_agent(AgentIn(id="dba", role="r"))
+    dba = registry.register_session(SessionIn(agent_id="dba")).id
+    topic = message.open_topic(dba, "t")
+    with sync_engine.begin() as conn:
+        rows = [{"i": i, "t": topic, "s": dba} for i in range(1, 5001)]
+        conn.execute(
+            text(
+                "insert into messages(id,topic_id,sender_id,sender_session_id,text_msg,tokens,created_at)"
+                " values(:i,:t,'dba',:s,'x',1,'2026-01-01 00:00:00')"
+            ),
+            rows,
+        )
+        conn.execute(text("insert into recipients(message_id,agent_id) values(:i,'dba')"), rows)
+    started = time.perf_counter()
+    message.pending(dba)
+    message.inbox(dba)
+    assert time.perf_counter() - started < 3

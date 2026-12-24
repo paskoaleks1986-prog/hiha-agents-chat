@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "hiha-agent-chat": {
-      "command": "hiha_agent_chat",
+      "command": "hiha",
       "args": ["mcp", "--channel"],
       "env": {
         "AGENT_NAME": "${AGENT_NAME:-}",
