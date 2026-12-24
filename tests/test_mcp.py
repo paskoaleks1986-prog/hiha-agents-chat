@@ -3,30 +3,12 @@ from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
 from mcp.server.mcpserver.exceptions import ToolError
 
 from hiha_agent_chat.config import get_settings
 from hiha_agent_chat.core import registry
-from hiha_agent_chat.main import app
 from hiha_agent_chat.transports.mcp import server_mcp
 from hiha_agent_chat.transports.mcp.broker import Broker
-from hiha_agent_chat.transports.mcp.claude import channel
-
-
-@pytest.fixture
-def agents(db, monkeypatch):
-    """Два агента с настоящими токенами: MCP-инструменты ходят в брокер через его HTTP API."""
-    monkeypatch.setattr(get_settings().server, "require_token", True)
-    client = TestClient(app)
-    brokers = {name: Broker(name, client=client) for name in ("dev", "tester")}
-
-    def act_as(name: str) -> Broker:
-        server_mcp.broker = brokers[name]
-        return brokers[name]
-
-    yield act_as
-    server_mcp.broker = None
 
 
 def test_tools_full_flow(agents) -> None:
@@ -75,18 +57,6 @@ def test_errors_are_readable(agents) -> None:
     assert "At least one recipient" in _error(lambda: server_mcp.send(to=[], text="x", topic="t"))
     server_mcp.broker = Broker("dev", client=httpx.Client(base_url="http://127.0.0.1:1", timeout=1))
     assert "not reachable" in _error(server_mcp.agents)
-
-
-@pytest.mark.filterwarnings("ignore::DeprecationWarning")
-def test_channel_text_and_wait(agents) -> None:
-    assert channel.new_mail_text([{"topic_id": 3, "count": 2}], {3: "Задача"}) == (
-        "New mail: Задача — 2. Call inbox."
-    )
-    tester = agents("tester")
-    assert tester.wait(timeout=1) is None
-    agents("dev")
-    server_mcp.send(to=["tester"], text="ждёт", topic="t")
-    assert tester.wait(timeout=5) == [{"topic_id": 1, "count": 1, "full": False}]
 
 
 def _error(call) -> str:
@@ -140,11 +110,6 @@ def test_failed_send_leaves_no_open_topic(agents) -> None:
     agents("dev")
     _error(lambda: server_mcp.send(to=["nobody"], text="x", topic="t"))
     assert server_mcp.topics() == "No topics"
-
-
-def test_channel_meta_has_only_strings() -> None:
-    meta = channel.new_mail_meta([{"topic_id": 3, "count": 2}, {"topic_id": 5, "count": 1}])
-    assert meta == {"letters": "3", "topic_ids": "3,5"}
 
 
 def test_wait_counts_letters_without_taking_them(agents) -> None:
