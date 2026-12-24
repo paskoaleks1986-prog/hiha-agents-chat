@@ -66,6 +66,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--channel", action="store_true", help="Claude Code channel: also pushes new-mail events"
     )
     mcp_cmd.add_argument("--agent", help="Agent id (default: AGENT_NAME)")
+    hook = sub.add_parser("hook", help="Runtime hooks (called by Claude Code, not by hand)")
+    hook.add_subparsers(dest="hook_command", required=True).add_parser(
+        "session-start", help="Print the role's session context for a SessionStart hook"
+    )
     chat_cmds.register(sub)
     return parser
 
@@ -96,6 +100,11 @@ def main() -> None:
 
 
 def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, rest: list[str]) -> None:
+    if args.command == "hook":
+        from hiha_agent_chat.adapters.claude_code import session_start
+
+        session_start.run()
+        return
     if args.command == "mcp":
         if args.agent:
             os.environ["AGENT_NAME"] = args.agent
