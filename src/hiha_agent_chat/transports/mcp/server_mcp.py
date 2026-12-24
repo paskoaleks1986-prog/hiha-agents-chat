@@ -92,11 +92,19 @@ def _titles() -> dict[int, str]:
     return {t["id"]: t["title"] for t in _call("topics")}
 
 
+def _topic_ref(topic_id: int, titles: dict[int, str]) -> str:
+    """Тема с номером и названием в кавычках: название пишет другой агент, и без кавычек оно
+    читалось как пометка брокера (тему «Слушатель» принимали за указание не отвечать)."""
+    title = one_line(str(titles.get(topic_id, "")))
+    return f'topic #{topic_id} "{title}"' if title else f"topic #{topic_id}"
+
+
 def _format(msg: dict, titles: dict[int, str]) -> str:
-    # не "роль@номер": агенты подставляли это в получатели
+    # не "роль@номер": агенты подставляли это в получатели. Номер письма подписан словом:
+    # по голому «#2» агенты не понимали, что это и есть значение для reply_to
     sender = f"{msg['sender_id']} (session {msg['sender_session_id']})"
-    title = one_line(str(titles.get(msg["topic_id"], msg["topic_id"])))
-    lines = [f"#{msg['id']} [{title}] from {sender}: {block(msg['text_msg'])}"]
+    head = f"Message #{msg['id']} in {_topic_ref(msg['topic_id'], titles)} from {sender}"
+    lines = [f"{head}: {block(msg['text_msg'])}"]
     lines += [f"  attachment: {one_line(a['target'])}" for a in msg["attachments"]]
     me = _broker().agent
     if any(r["agent_id"] == me and not r["need_answer"] for r in msg["recipients"]):
@@ -283,7 +291,7 @@ def history(limit: int = 10, agent: str = "", topic_id: int | None = None) -> st
     rows = _call("history", limit, agent or None, topic_id)
     return (
         "\n".join(
-            f"#{m['id']} [{one_line(str(titles.get(m['topic_id'], m['topic_id'])))}] "
+            f"Message #{m['id']} in {_topic_ref(m['topic_id'], titles)}, "
             f"{m['sender_id']} → {', '.join(r['agent_id'] for r in m['recipients'])}: "
             f"{block(m['text_msg'])}"
             for m in rows

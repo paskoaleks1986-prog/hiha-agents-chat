@@ -11,7 +11,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from hiha_agent_chat.adapters.claude_code import session_start
+from hiha_agent_chat.adapters.claude_code import session_start, stop
 from hiha_agent_chat.core import message, registry
 from hiha_agent_chat.db import SyncSessionFactory
 from hiha_agent_chat.main import app
@@ -203,6 +203,8 @@ def test_plugin_runs_the_packaged_command() -> None:
     assert entry["hooks"] == [
         {"type": "command", "command": "hiha hook session-start", "timeout": 5}
     ]
+    (stop,) = hooks["Stop"]
+    assert stop["hooks"] == [{"type": "command", "command": "hiha hook stop", "timeout": 5}]
 
 
 def test_command_from_a_foreign_folder_without_a_broker(tmp_path) -> None:
@@ -222,7 +224,9 @@ def test_command_from_a_foreign_folder_without_a_broker(tmp_path) -> None:
     assert "the broker is not reachable" in text
 
 
-@pytest.mark.parametrize("command", [["hook", "session-start"], ["mcp", "--help"]])
+@pytest.mark.parametrize(
+    "command", [["hook", "session-start"], ["hook", "stop"], ["mcp", "--help"]]
+)
 def test_runtime_commands_start_without_the_database_and_server_stack(command, tmp_path) -> None:
     """Их запускает Claude Code при старте сессии, и первый ход агента их не ждёт."""
     env = {k: v for k, v in os.environ.items() if k != "AGENT_NAME"}
@@ -238,3 +242,108 @@ def test_runtime_commands_start_without_the_database_and_server_stack(command, t
     assert done.returncode == 0
     loaded = {line.rsplit("|", 1)[-1].strip() for line in done.stderr.splitlines()}
     assert not loaded & {"sqlalchemy", "uvicorn", "fastapi", "alembic", "hiha_agent_chat.models"}
+
+
+# --- хук Stop: почта, пришедшая посреди работы ---
+
+
+@pytest.fixture
+def stop_hook(db, monkeypatch):
+    """`hiha hook stop` как в Claude Code: событие в stdin; ответ — просьба продолжить или None."""
+    calls: list[str] = []
+    client = TestClient(app)
+
+    class Recording(httpx.Client):
+        def __init__(self, **kwargs):
+            pass
+
+        def get(self, path):
+            calls.append(path)
+            return client.get(path)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            pass
+
+    monkeypatch.setattr(stop.httpx, "Client", Recording)
+    monkeypatch.setenv("HIHA_BROKER_URL", "http://broker.test")
+    monkeypatch.setenv("AGENT_NAME", "dba")
+    monkeypatch.delenv("HIHA_ATTENDED", raising=False)
+
+    def run(stdin: str = '{"stop_hook_active": false}') -> str | None:
+        out = io.StringIO()
+        stop.run(io.StringIO(stdin), out)
+        if not out.getvalue():
+            return None
+        answer = json.loads(out.getvalue())
+        assert answer["decision"] == "block"
+        return answer["reason"]
+
+    run.calls = calls
+    return run
+
+
+def test_stop_asks_to_take_waiting_mail_and_only_reads(stop_hook) -> None:
+    _, dba, topic = _topic()
+    before = _state()
+    text = stop_hook()
+    assert text.startswith(f"HiHaAgentChat: 1 message for your role is waiting in topic #{topic}.")
+    assert "call inbox" in text and "ТЕКСТ ПИСЬМА" not in text and "Решить" not in text
+    assert stop_hook.calls == ["/api/v1/agents/dba/context"] and _state() == before
+    message.inbox(dba)  # взято: просить больше не о чем, даже если ответа ещё нет
+    assert stop_hook() is None
+
+
+def test_stop_never_insists_twice_and_never_on_an_empty_queue(stop_hook) -> None:
+    _topic()
+    assert stop_hook('{"stop_hook_active": true}') is None  # уже просили в этой цепочке
+    assert stop_hook.calls == []
+    registry.register_agent(AgentIn(id="idle", role="idle"))
+    os.environ["AGENT_NAME"] = "idle"
+    assert stop_hook() is None
+
+
+def test_stop_leaves_the_session_of_a_person_alone(stop_hook, monkeypatch) -> None:
+    _topic()
+    monkeypatch.setenv("HIHA_ATTENDED", "true")
+    assert stop_hook() is None and stop_hook.calls == []
+    monkeypatch.setenv("HIHA_ATTENDED", "")
+    monkeypatch.delenv("AGENT_NAME")
+    assert stop_hook() is None and stop_hook.calls == []
+
+
+def test_stop_skips_topics_led_by_some_session_when_the_role_has_several(stop_hook) -> None:
+    lead, dba, topic = _topic()
+    message.inbox(dba)
+    message.send(lead, ["dba"], "ещё вопрос", topic_id=topic)  # ждёт ту сессию, что ведёт тему
+    assert f"topic #{topic}" in stop_hook()  # сессия у роли одна: тема её собственная
+    _session("dba")
+    assert stop_hook() is None  # сессий две: чья тема — хук не знает, скажет канал
+    free = message.open_topic(lead, "свободная")
+    message.send(lead, ["dba"], "y", topic_id=free)
+    assert f"waiting in topic #{free}." in stop_hook()
+
+
+def test_stop_names_at_most_five_topics(stop_hook) -> None:
+    lead, _ = _session("lead"), _session("dba")
+    for n in range(7):
+        topic = message.open_topic(lead, f"t{n}")
+        message.send(lead, ["dba"], "x", topic_id=topic)
+    text = stop_hook()
+    assert "7 messages for your role are waiting in topics #7, #6, #5, #4, #3 and 2 more." in text
+
+
+@pytest.mark.parametrize("stdin", ["", "не json", "[]", "null"])
+def test_stop_survives_bad_input_and_broker_errors(stop_hook, stdin, monkeypatch, capsys) -> None:
+    _topic()
+    assert "call inbox" in stop_hook(stdin)
+
+    def refuse(self, path):
+        raise httpx.ConnectError("refused")
+
+    monkeypatch.setattr(stop.httpx.Client, "get", refuse)
+    assert stop_hook() is None and "hiha hook: ConnectError" in capsys.readouterr().err
+    monkeypatch.setattr(stop.httpx.Client, "get", lambda self, path: httpx.Response(500))
+    assert stop_hook() is None

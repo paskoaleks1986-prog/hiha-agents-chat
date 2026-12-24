@@ -79,9 +79,11 @@ def _add_runtime_commands(sub) -> None:
     )
     mcp_cmd.add_argument("--agent", help="Agent id (default: AGENT_NAME)")
     hook = sub.add_parser("hook", help="Runtime hooks (called by Claude Code, not by hand)")
-    hook.add_subparsers(dest="hook_command", required=True).add_parser(
+    hooks = hook.add_subparsers(dest="hook_command", required=True)
+    hooks.add_parser(
         "session-start", help="Print the role's session context for a SessionStart hook"
     )
+    hooks.add_parser("stop", help="Ask the agent to take waiting mail before it stops")
 
 
 def main() -> None:
@@ -115,9 +117,14 @@ def main() -> None:
 
 def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, rest: list[str]) -> None:
     if args.command == "hook":
-        from hiha_agent_chat.adapters.claude_code import session_start
+        if args.hook_command == "stop":
+            from hiha_agent_chat.adapters.claude_code import stop
 
-        session_start.run()
+            stop.run()
+        else:
+            from hiha_agent_chat.adapters.claude_code import session_start
+
+            session_start.run()
         return
     if args.command == "mcp":
         if args.agent:
@@ -143,7 +150,14 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, rest: list[s
         settings = get_settings()
         host = args.host or settings.server.host
         port = args.port or settings.server.port
-        uvicorn.run("hiha_agent_chat.main:app", host=host, port=port, reload=False)
+        # без предела остановка ждала бы открытые long-poll каналов (до 30 с на каждый)
+        uvicorn.run(
+            "hiha_agent_chat.main:app",
+            host=host,
+            port=port,
+            reload=False,
+            timeout_graceful_shutdown=3,
+        )
         return
     if basic.dispatch(args, rest) or registry_cmds.dispatch(args) or chat_cmds.dispatch(args):
         return
