@@ -1,0 +1,9 @@
+{% from "_user.html" import user_tag %}
+{% for depth, m in rows %}
+<div class="msg{{ " attended" if m.attended }}{{ " summary" if m.summary }}" style="margin-left: {{ [depth, 8]|min * 24 }}px">
+  <b>#{{ m.id }} {{ m.sender_id }}@{{ m.sender_session_id }}</b>{% if m.attended %}{{ user_tag() }}{% endif %}{% if m.summary %}<span class="total">SUMMARY</span>{% endif %} →
+  {% for r in m.recipients %}{{ r.agent_id }}{% if r.session_id %}@{{ r.session_id }}{% endif %}{% if r.session_id in m.attended_sessions %}{{ user_tag() }}{% endif %}{% if not r.need_answer %} <span class="listen">listener</span>{% endif %}{{ " ✓" if r.read_at }}{% if r.agent_id in m.waiting %}{% if m.closed %}<span class="noanswer">no reply</span>{% else %}<span class="wait">awaiting reply</span>{% endif %}{% endif %}{{ ", " if not loop.last }}{% endfor %}
+  <small>{% if topics[m.topic_id].attended %}[USER topic] {% endif %}<a class="topic" data-topic="{{ m.topic_id }}" title="Show only this topic">#{{ m.topic_id }} {{ topics[m.topic_id].title }}</a> ({{ topics[m.topic_id].status }}{{ ", super" if topics[m.topic_id].priority == "super" }}) · {{ (m.created_at|local).strftime("%d.%m %H:%M") }} · ≈{{ m.tokens }} tok.</small>
+  <pre>{{ m.text_msg }}</pre>
+</div>
+{% endfor %}

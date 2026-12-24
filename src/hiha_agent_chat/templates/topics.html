@@ -5,7 +5,7 @@
   <table>
     {% for t in topics[:100] %}
     <tr{% if t.attended %} class="attended"{% endif %}>
-      <td>#{{ t.id }}</td><td>{{ t.title }}{% if t.attended %}{{ user_tag() }}{% endif %}</td><td>{{ t.status }}</td><td>{{ t.opened_by }}</td>
+      <td>#{{ t.id }}</td><td><a class="topic" data-topic="{{ t.id }}" title="Show only this topic">{{ t.title }}</a>{% if t.attended %}{{ user_tag() }}{% endif %}</td><td>{{ t.status }}</td><td>{{ t.opened_by }}</td>
       <td><button hx-post="/topics/{{ t.id }}/close" hx-target="closest div" hx-swap="innerHTML" hx-confirm="Close topic #{{ t.id }}?">close</button></td>
     </tr>
     {% endfor %}

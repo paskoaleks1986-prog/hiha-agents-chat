@@ -271,6 +271,7 @@ def stop_hook(db, monkeypatch):
     monkeypatch.setenv("HIHA_BROKER_URL", "http://broker.test")
     monkeypatch.setenv("AGENT_NAME", "dba")
     monkeypatch.delenv("HIHA_ATTENDED", raising=False)
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
 
     def run(stdin: str = '{"stop_hook_active": false}') -> str | None:
         out = io.StringIO()
@@ -310,8 +311,12 @@ def test_stop_leaves_the_session_of_a_person_alone(stop_hook, monkeypatch) -> No
     monkeypatch.setenv("HIHA_ATTENDED", "true")
     assert stop_hook() is None and stop_hook.calls == []
     monkeypatch.setenv("HIHA_ATTENDED", "")
-    monkeypatch.delenv("AGENT_NAME")
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "sdk-cli")  # claude -p: последний ответ — продукт
     assert stop_hook() is None and stop_hook.calls == []
+    monkeypatch.delenv("CLAUDE_CODE_ENTRYPOINT")  # неизвестный запуск считаем интерактивным
+    assert "call inbox" in stop_hook()
+    monkeypatch.delenv("AGENT_NAME")
+    assert stop_hook() is None
 
 
 def test_stop_skips_topics_led_by_some_session_when_the_role_has_several(stop_hook) -> None:

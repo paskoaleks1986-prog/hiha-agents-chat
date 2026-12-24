@@ -23,7 +23,9 @@ HTTP /api/v1 · CLI · монитор          транспорты, перев�
 
 ```text
 main.py            FastAPI: lifespan (init_db), монитор, /api/v1, обработчики ошибок, /health
-monitor.py         веб-монитор: вход (с ограничением попыток), панель сессий, дерево писем; templates/
+monitor.py         веб-монитор: вход (с ограничением попыток), панель сессий, дерево писем; templates/.
+                   Журнал — окно с прокруткой и страницами по id письма: живая часть (новее якоря)
+                   перечитывается, история (`/log?before=`) подгружается по мере прокрутки
 cli/               __init__ (парсер, main, server, db), commands (log, user),
                    registry (agent, session), chat (topic, send, inbox, pending, tokens), msglog
 config/            AppSettings (pydantic-settings, префикс HIHA_), get_settings()

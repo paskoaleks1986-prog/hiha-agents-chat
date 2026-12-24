@@ -1,3 +1,5 @@
+import html
+import re
 from datetime import timedelta
 
 from fastapi.testclient import TestClient
@@ -107,3 +109,47 @@ def test_login_is_throttled(db) -> None:
     assert r.status_code == 429 and "Retry-After" in r.headers
     monitor._failures.clear()
     assert c.post("/login", data={"username": "neo", "password": "matrix"}).status_code == 303
+
+
+def test_monitor_log_is_paged_by_message_id(db) -> None:
+    """Журнал по страницам: без пропусков и повторов, новые письма страницы не сдвигают."""
+    alice = _session("alice")
+    _session("bob")
+    topic, other = chat.create_topic("Тема", "alice"), chat.create_topic("Другая", "alice")
+    ids = [chat.send(alice, ["bob"], f"письмо {n}", topic_id=topic) for n in range(120)]
+    chat.send(alice, ["bob"], "в другой теме", topic_id=other)
+    user.add_user("neo", "matrix")
+    c = TestClient(app, follow_redirects=False)
+    c.post("/login", data={"username": "neo", "password": "matrix"})
+
+    def shown(html: str) -> list[int]:
+        return [int(n) for n in re.findall(r"<b>#(\d+) alice@", html)]
+
+    query = {"topic": str(topic)}
+    first = c.get("/log", params=query).text
+    assert shown(first) == ids[-1:-51:-1]  # 50 самых новых, свежие сверху
+    anchor = re.search(r'id="anchor" value="(\d+)"', first).group(1)
+    assert int(anchor) == ids[-51] and "Filtered: 120 messages" in first
+    older = html.unescape(re.search(r'class="older" hx-get="([^"]+)"', first).group(1))
+    assert f"topic={topic}" in older  # фильтр уходит в ссылку на историю
+
+    new = chat.send(alice, ["bob"], "новое", topic_id=topic)
+    live = c.get("/log", params={**query, "anchor": anchor}).text
+    assert shown(live) == [new, *ids[-1:-51:-1]]  # живая часть выросла, а не сдвинулась
+    assert 'id="anchor"' not in live and 'class="older"' not in live  # якорь и история на месте
+
+    seen = shown(live)
+    while older:
+        page = c.get(older).text
+        seen += shown(page)
+        link = re.search(r'class="older" hx-get="([^"]+)"', page)
+        older = html.unescape(link.group(1)) if link else None
+    assert seen == [new, *reversed(ids)]  # вся тема: без пропусков, повторов и чужой темы
+
+    assert (
+        'class="older"' not in c.get("/log", params={"topic": str(other)}).text
+    )  # всё на странице
+    assert c.get("/log", params={"anchor": "0"}).status_code == 200
+    for bad in ({"anchor": "x"}, {"before": "x"}, {"before": "9" * 30}):
+        assert c.get("/log", params=bad).status_code == 422
+    assert f'data-topic="{topic}"' in first and f'data-topic="{topic}"' in c.get("/topics").text

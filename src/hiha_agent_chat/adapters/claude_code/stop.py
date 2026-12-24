@@ -6,7 +6,7 @@
 
 Только читает (один GET, тот же контекст роли, что у хука SessionStart). Просит один раз за
 цепочку: если агент после просьбы всё равно остановился, второй раз не настаивает. Сессию, где
-работает человек (HIHA_ATTENDED), не трогает: там решает человек. При любой ошибке молчит.
+работает человек (HIHA_ATTENDED), и запуск без окна (`claude -p`, SDK) не трогает. При любой ошибке молчит.
 """
 
 import json
@@ -49,7 +49,10 @@ def check(event: dict, client: httpx.Client | None = None) -> str | None:
         return None
     name = os.environ.get("AGENT_NAME", "").strip()
     attended = os.environ.get("HIHA_ATTENDED", "").strip().lower() in ("1", "true", "yes", "on")
-    if not name or attended:
+    # `claude -p` и SDK отдают наружу только последнее сообщение: после просьбы хука им стал бы
+    # отчёт о письме, а не результат задачи (проверено; просьба «повтори результат» не помогла)
+    scripted = os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk")
+    if not name or attended or scripted:
         return None
     path = f"/api/v1/agents/{quote(name, safe='')}/context"
     if client is not None:

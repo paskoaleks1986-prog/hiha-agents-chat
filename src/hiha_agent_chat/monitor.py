@@ -1,6 +1,7 @@
 import time
 from datetime import timedelta
 from pathlib import Path
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
@@ -20,6 +21,8 @@ router = APIRouter()
 # Счётчик в памяти процесса: после перезапуска сервера он обнуляется.
 MAX_FAILS = 5
 LOCK_SECONDS = 300
+LOG_PAGE = 50  # писем на странице журнала
+LOG_LIVE = 500  # предел живой части: письма новее якоря, если монитор открыт очень долго
 _failures: dict[str, list[float]] = {}  # адрес -> моменты неудач (monotonic)
 
 
@@ -127,24 +130,60 @@ def sessions(request: Request):
     return templates.TemplateResponse(request, "sessions.html", {"sessions": rows})
 
 
+def _older_link(before_id: int, **query: str) -> str:
+    """Адрес следующей, более старой страницы журнала с теми же фильтрами."""
+    return "/log?" + urlencode({"before": before_id, **{k: v for k, v in query.items() if v}})
+
+
 @router.get("/log", dependencies=[Depends(require_user)])
-def log(request: Request, topic: str = "", agent: str = "", days: str = "", archive: str = ""):
+def log(
+    request: Request,
+    topic: str = "",
+    agent: str = "",
+    days: str = "",
+    archive: str = "",
+    anchor: str = "",
+    before: str = "",
+):
+    """Журнал писем по страницам. Курсор — id письма, поэтому новые письма страницы не сдвигают.
+
+    - без `anchor` и `before` — первый показ: последние LOG_PAGE писем. Якорь (id перед самым
+      старым из них) уходит в форму, а под окном появляется ссылка на более старые;
+    - `anchor` — живая часть: всё новее якоря, её страница перечитывает раз в 2 с;
+    - `before` — страница истории старше этого id. Она статична: ✓ и пометки на ней не обновляются.
+    """
     source = archive or None
+    query = {"topic": topic, "agent": agent, "days": days, "archive": archive}
     filters = {
         "topic_id": _number("topic", topic),
         "agent_id": agent or None,
         "since": utcnow() - timedelta(days=n) if (n := _number("days", days, 3650)) else None,
     }
-    messages = message.history_views(200, source, **filters)
+    context = {"topics": {t.id: t for t in message.topic_views(source)}}
+    if before_id := _number("before", before):
+        page = message.history_views(LOG_PAGE, source, before_id=before_id, **filters)
+        more = _older_link(page[0].id, **query) if len(page) == LOG_PAGE else None
+        rows = message.as_tree(page, newest_first=True)
+        return templates.TemplateResponse(
+            request, "log_page.html", {**context, "rows": rows, "older": more}
+        )
+    first = anchor == ""
+    if first:
+        page = message.history_views(LOG_PAGE, source, **filters)
+        anchor_id = page[0].id - 1 if len(page) == LOG_PAGE else 0  # 0 — старше ничего нет
+    else:
+        anchor_id = int(anchor) if anchor == "0" else _number("anchor", anchor)
+        page = message.history_views(LOG_LIVE, source, after_id=anchor_id, **filters)
     return templates.TemplateResponse(
         request,
         "log.html",
         {
-            "rows": message.as_tree(messages, newest_first=True),
-            "topics": {t.id: t for t in message.topic_views(source)},
-            "shown": message.token_stats(
-                source, **filters
-            ),  # по фильтру, а не только последние 200
+            **context,
+            "rows": message.as_tree(page, newest_first=True),
+            "shown": message.token_stats(source, **filters),  # по фильтру, а не по странице
             "total": message.token_stats(source),
+            "first": first,
+            "anchor": anchor_id,
+            "older": _older_link(anchor_id + 1, **query) if anchor_id else None,
         },
     )
