@@ -44,6 +44,7 @@ def register(sub) -> None:
 def _session_line(s) -> str:
     state = s.status
     tag = "  [USER]" if getattr(s, "attended", False) else ""
+    tag += "  пульс" if getattr(s, "keepalive", False) else ""
     return f"#{s.id}  {s.agent_id}  {state}  pid={s.pid or '-'}  lease до {s.lease_expires_at:%H:%M:%S}{tag}"
 
 
@@ -91,7 +92,8 @@ def dispatch(args) -> bool:
         case "session", "show":
             print(registry.session_view(args.id).model_dump_json(indent=2))
         case "session", "heartbeat":
-            print(_session_line(registry.heartbeat(args.id)))
+            registry.heartbeat(args.id, ping=True)
+            print(_session_line(registry.session_view(args.id)))
         case "session", "stop":
             print(_session_line(registry.unregister_session(args.id)))
         case "session", "expire":

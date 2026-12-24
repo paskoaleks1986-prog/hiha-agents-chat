@@ -127,10 +127,10 @@ def test_topics_and_topic_history(agents) -> None:
     agents("dev")
     server_mcp.send(to=["tester"], text="про первую", topic="Первая")
     server_mcp.send(to=["tester"], text="про вторую", topic="Вторая")
-    server_mcp.topic_status(1, status="resolved")
+    server_mcp.close_topic(1, "решено")
 
     assert server_mcp.topics() == "#2 Вторая — open, normal, открыл dev"
-    assert "#1 Первая — resolved" in server_mcp.topics(active_only=False)
+    assert "#1 Первая [итог: письмо #3] — resolved" in server_mcp.topics(active_only=False)
     assert "про вторую" in server_mcp.history(topic_id=2)
     assert "про первую" not in server_mcp.history(topic_id=2)
 

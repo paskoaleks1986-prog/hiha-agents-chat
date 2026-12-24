@@ -113,23 +113,45 @@ def list_online(now: datetime, agent_id: str | None = None) -> list[SessionRead]
         return [SessionRead.model_validate(r) for r in db.scalars(q.order_by(AgentSession.id))]
 
 
-def extend_lease(session_id: int, now: datetime, lease_until: datetime) -> SessionRead | None:
-    """Продлевает lease живой сессии. None — сессии нет, она offline или lease уже истёк."""
+def extend_lease(
+    session_id: int, now: datetime, lease_until: datetime, alive_until: datetime, ping: bool
+) -> SessionRead | None:
+    """Продлевает lease живой сессии. None — сессии нет, она offline или lease уже истёк.
+
+    Сессии с keepalive срок всегда alive_until; её ping не считается действием (last_activity_at).
+    """
+    until = case((AgentSession.keepalive, alive_until), else_=lease_until)
+    activity = case((AgentSession.keepalive, AgentSession.last_activity_at), else_=now)
     with SyncSessionFactory.begin() as db:
         row = db.scalar(
             update(AgentSession)
             .where(AgentSession.id == session_id, _OPEN, AgentSession.lease_expires_at > now)
             .values(
-                last_activity_at=now,
+                last_activity_at=activity if ping else now,
                 # lease только растёт: короткий вызов не должен сокращать срок удержания письма
                 lease_expires_at=case(
-                    (AgentSession.lease_expires_at > lease_until, AgentSession.lease_expires_at),
-                    else_=lease_until,
+                    (AgentSession.lease_expires_at > until, AgentSession.lease_expires_at),
+                    else_=until,
                 ),
             )
             .returning(AgentSession)
         )
         return SessionRead.model_validate(row) if row else None
+
+
+def revive_keepalive(now: datetime, since: datetime, until: datetime) -> int:
+    """Даёт новый срок незакрытым keepalive-сессиям, истёкшим после `since`."""
+    with SyncSessionFactory.begin() as db:
+        return db.execute(
+            update(AgentSession)
+            .where(
+                _OPEN,
+                AgentSession.keepalive,
+                AgentSession.lease_expires_at <= now,
+                AgentSession.lease_expires_at > since,
+            )
+            .values(lease_expires_at=until)
+        ).rowcount
 
 
 def set_offline(session_id: int, now: datetime) -> bool:

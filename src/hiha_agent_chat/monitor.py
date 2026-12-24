@@ -39,7 +39,8 @@ def _number(name: str, value: str, limit: int = MAX_ID) -> int | None:
     """Фильтр из формы: пустое значение = без фильтра, не число или слишком большое = ошибка."""
     if not value:
         return None
-    if not value.isdigit() or int(value) > limit:
+    # isdigit пропускает «²», а int() на нём и на тысячах цифр падает
+    if not (value.isascii() and value.isdigit() and len(value) <= 19) or int(value) > limit:
         raise Invalid(f"Filter {name!r} must be a number up to {limit}")
     return int(value)
 

@@ -1,6 +1,6 @@
 """Тела запросов API для писем и тем."""
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -27,23 +27,28 @@ class TopicPatch(BaseModel):
         return self
 
 
+# путь или URL: вложения целиком уходят в контекст получателя, мимо лимита на текст
+Target = Annotated[str, Field(min_length=1, max_length=4096)]
+
+
 class MessageIn(BaseModel):
     to: list[str] = Field(default_factory=list, max_length=50)  # роли: письмо берёт любая сессия
     to_sessions: list[Annotated[int, Field(ge=1, le=MAX_ID)]] = Field(
         default_factory=list, max_length=50
     )  # «дать задачу»: письмо сразу закреплено за этими сессиями
+    listeners: list[str] = Field(default_factory=list, max_length=50)  # роли, ответ не нужен
     text_msg: str = Field(min_length=1, max_length=100_000)
     topic_id: int | None = Field(
         default=None, ge=1, le=MAX_ID
     )  # нужен новой цепочке; ответу хватает reply_to
     reply_to: int | None = Field(default=None, ge=1, le=MAX_ID)
-    files: list[str] = Field(default_factory=list, max_length=50)
-    links: list[str] = Field(default_factory=list, max_length=50)
+    files: list[Target] = Field(default_factory=list, max_length=50)
+    links: list[Target] = Field(default_factory=list, max_length=50)
 
     @model_validator(mode="after")
     def _has_recipient(self):
-        if not self.to and not self.to_sessions:
-            raise ValueError("to or to_sessions is required")
+        if not self.to and not self.to_sessions and not self.listeners:
+            raise ValueError("to, to_sessions or listeners is required")
         return self
 
 
@@ -64,6 +69,19 @@ class DeliveryOut(BaseModel):
 
 class SentOut(MessageOut):
     delivery: list[DeliveryOut]
+    duplicate: bool = False  # повтор запроса: письмо уже было, копия не создана
+
+
+class RecipientIn(BaseModel):
+    agent_id: str = Field(min_length=1, max_length=64)
+    listener: bool = False
+
+
+class CloseIn(BaseModel):
+    """Итог, которым автор закрывает тему."""
+
+    text_msg: str = Field(min_length=1, max_length=100_000)
+    status: Literal["resolved", "closed"] = "resolved"
 
 
 class PendingOut(BaseModel):

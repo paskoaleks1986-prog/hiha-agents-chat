@@ -7,6 +7,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from hiha_agent_chat import __version__, monitor
 from hiha_agent_chat.config import get_settings
 from hiha_agent_chat.core import archive
+from hiha_agent_chat.core import registry as registry_core
 from hiha_agent_chat.db.init import init_db
 from hiha_agent_chat.errors import log
 from hiha_agent_chat.transports.http import errors, messages, registry
@@ -19,6 +20,7 @@ async def lifespan(app: FastAPI):
     except Exception:
         log.critical("Cannot initialise the database at %s", get_settings().storage.resolved_path)
         raise  # без БД сервер не должен подниматься
+    registry_core.revive_after_restart()
     _archive_if_full()
     yield
 

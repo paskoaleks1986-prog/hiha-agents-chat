@@ -26,6 +26,10 @@ def _limit() -> int:
     return get_settings().registry.topic_message_limit
 
 
+def _per_role() -> int:
+    return get_settings().registry.topic_sessions_per_role
+
+
 def open_topic(session_id: int, title: str, priority: TopicPriority = TopicPriority.NORMAL) -> int:
     """Тему открывает роль сессии; потом только она может менять её статус."""
     role = registry.heartbeat(session_id).agent_id
@@ -42,6 +46,14 @@ def set_topic_priority(session_id: int, topic_id: int, priority: TopicPriority) 
     chat.set_priority(topic_id, priority, by=role)
 
 
+def resolve_topic(
+    session_id: int, topic_id: int, text_msg: str, status: TopicStatus = TopicStatus.RESOLVED
+) -> int:
+    """Автор закрывает свою тему письмом-итогом. Возвращает id итога. Никого не уведомляет."""
+    registry.heartbeat(session_id)
+    return chat.close_with_summary(session_id, topic_id, text_msg, status, _per_role())
+
+
 def close_topic(topic_id: int) -> None:
     """Оператор закрывает любую тему (забытую, зациклившуюся). Агенты — только через статус."""
     chat.close_topic(topic_id)
@@ -49,10 +61,33 @@ def close_topic(topic_id: int) -> None:
 
 def send(session_id: int, to: list[str], text_msg: str, **kwargs) -> int:
     """Письмо от сессии. kwargs: topic_id, reply_to, files, links, to_sessions."""
+    return _send(session_id, to, text_msg, False, **kwargs)[0]
+
+
+def send_once(session_id: int, to: list[str], text_msg: str, **kwargs) -> tuple[int, bool]:
+    """Как send, но повтор того же запроса не создаёт копию. (id письма, был ли это повтор)."""
+    return _send(session_id, to, text_msg, True, **kwargs)
+
+
+def _send(session_id, to, text_msg, dedupe, **kwargs) -> tuple[int, bool]:
     registry.heartbeat(session_id)  # закрытая или просроченная сессия получит SessionExpired
-    message_id = chat.send(session_id, to, text_msg, limit=_limit(), **kwargs)
-    notify.notify_new_mail(to, kwargs.get("to_sessions", []))
-    return message_id
+    message_id, repeated = chat.send_checked(
+        session_id, to, text_msg, limit=_limit(), dedupe=dedupe, per_role=_per_role(), **kwargs
+    )
+    if not repeated:  # получатели берём из письма: ответ мог закрепиться за сессией
+        msg = chat.get_message(message_id)
+        notify.notify_new_mail(
+            [r.agent_id for r in msg.recipients if r.session_id is None],
+            [r.session_id for r in msg.recipients if r.session_id is not None],
+        )
+    return message_id, repeated
+
+
+def add_recipient(session_id: int, message_id: int, role: str, listener: bool = False) -> None:
+    """Отправитель зовёт в разговор ещё одну роль, не переписывая письмо."""
+    sender = registry.heartbeat(session_id).agent_id
+    chat.add_recipient(message_id, role, by=sender, session_id=session_id, listener=listener)
+    notify.notify_new_mail([role], [])
 
 
 def delivery_status(message_id: int) -> list[DeliveryOut]:
@@ -77,8 +112,22 @@ def delivery_status(message_id: int) -> list[DeliveryOut]:
                 DeliveryOut(agent_id=rec.agent_id, online_sessions=int(alive), warning=warning)
             )
             continue
-        online = len(registry.list_online_sessions(rec.agent_id))
-        warning = None if online else f"No active sessions of {rec.agent_id!r}: the message waits"
+        # сам отправитель своё письмо не получит, читателем не считается
+        online = sum(
+            s.id != msg.sender_session_id for s in registry.list_online_sessions(rec.agent_id)
+        )
+        other = "other " if rec.agent_id == msg.sender_id else ""
+        warning = (
+            None if online else f"No {other}active sessions of {rec.agent_id!r}: the message waits"
+        )
+        # в своей теме мест роли нет: коллеги по роли письмо не получат, пока я в ней
+        if other and online and _per_role() and rec.need_answer:
+            holders = chat.seats(msg.topic_id, rec.agent_id)
+            if msg.sender_session_id in holders and len(holders) >= _per_role():
+                warning = (
+                    f"Role {rec.agent_id!r} is represented in this topic by you: the message waits "
+                    "until your session ends; open another topic for a colleague"
+                )
         result.append(DeliveryOut(agent_id=rec.agent_id, online_sessions=online, warning=warning))
     return result
 
@@ -98,15 +147,15 @@ def wait_ready(session_id: int, touch: bool = True) -> dict[int, int] | None:
     """
     if touch:
         registry.heartbeat(session_id)
-    if chat.holds_claim(session_id, _hold(), _limit()):
+    if chat.holds_claim(session_id, _hold(), _limit(), _per_role()):
         return None
-    return chat.pending(session_id, hold=_hold(), limit=_limit()) or None
+    return chat.pending(session_id, _hold(), _limit(), _per_role()) or None
 
 
 def inbox(session_id: int, topic_id: int | None = None) -> MessageOut | None:
     """Следующее письмо сессии (FIFO). Пока она его держит, lease не короче claim_hold_seconds."""
     registry.heartbeat(session_id)
-    msg = chat.inbox(session_id, topic_id, hold=_hold(), limit=_limit())
+    msg = chat.inbox(session_id, topic_id, _hold(), _limit(), _per_role())
     if msg is not None:
         registry.heartbeat(session_id, holding=True)
     return msg
@@ -115,7 +164,7 @@ def inbox(session_id: int, topic_id: int | None = None) -> MessageOut | None:
 def pending(session_id: int) -> dict[int, int]:
     """Сколько писем ждёт сессию по темам. Ничего не закрепляет."""
     registry.heartbeat(session_id)
-    return chat.pending(session_id, hold=_hold(), limit=_limit())
+    return chat.pending(session_id, _hold(), _limit(), _per_role())
 
 
 # --- чтение без сессии (журнал, список тем) ---

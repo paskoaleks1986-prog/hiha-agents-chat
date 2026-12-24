@@ -10,6 +10,7 @@ from sqlalchemy import (
     Index,
     UniqueConstraint,
     false,
+    true,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship  # type: ignore
 
@@ -59,6 +60,8 @@ class AgentSession(Base):
     # сессия, где с агентом работает человек. Задаётся при регистрации и не меняется, поэтому
     # пометка письма берётся отсюда. Только для глаз человека: агентам не отдаётся
     attended: Mapped[bool] = mapped_column(default=False, server_default=false())
+    # клиент сам подтверждает, что жив (heartbeat): срок короткий, удержание письма его не растит
+    keepalive: Mapped[bool] = mapped_column(default=False, server_default=false())
     started_at: Mapped[datetime]
     last_activity_at: Mapped[datetime]
     lease_expires_at: Mapped[datetime]  # после этого момента сессия считается offline
@@ -89,6 +92,8 @@ class Topic(Base):
     closed_at: Mapped[datetime | None]
     # открыта из attended-сессии. Хранится здесь: у темы записана роль автора, а не сессия
     attended: Mapped[bool] = mapped_column(default=False, server_default=false())
+    # письмо-итог, которым автор закрыл тему (без FK: письма ссылаются на тему, был бы цикл)
+    closing_message_id: Mapped[int | None]
 
 
 class Message(Base):
@@ -133,6 +138,8 @@ class Recipient(Base):
     agent_id: Mapped[str] = mapped_column(ForeignKey("agents.id"), primary_key=True)
     session_id: Mapped[int | None]
     read_at: Mapped[datetime | None]
+    # False — слушатель: получает письмо один раз, отвечать не должен
+    need_answer: Mapped[bool] = mapped_column(default=True, server_default=true())
 
 
 class Attachment(Base):

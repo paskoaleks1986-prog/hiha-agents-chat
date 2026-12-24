@@ -1,6 +1,6 @@
 from collections import defaultdict
 from collections.abc import Sequence
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import and_, case, func, or_, select, update
 from sqlalchemy.orm import aliased, selectinload
@@ -15,6 +15,7 @@ from hiha_agent_chat.errors import (
     SessionExpired,
     TopicClosed,
     TopicLimit,
+    TopicSeat,
     log,
 )
 from hiha_agent_chat.models import Agent, AgentSession, Attachment, Message, Recipient, Topic
@@ -26,6 +27,7 @@ from hiha_agent_chat.models.enums import (
     TopicStatus,
 )
 from hiha_agent_chat.schemas.cli import MessageOut, MessageView, TopicOut, TopicView
+from hiha_agent_chat.textsafe import has_control
 from hiha_agent_chat.tokens import estimate_tokens
 
 DEFAULT_HOLD = timedelta(hours=1)  # реальное значение приходит из настроек через core.message
@@ -43,6 +45,8 @@ def create_topic(
 ) -> int:
     if not title.strip():
         raise Invalid("Topic title must not be empty")
+    if has_control(title):
+        raise Invalid("Topic title must be a single line without control characters")
     with SyncSessionFactory.begin() as db:
         if db.get(Agent, opened_by) is None:
             raise NotFound(f"Agent {opened_by!r} not found")
@@ -78,6 +82,8 @@ def set_status(topic_id: int, status: TopicStatus, by: str) -> None:
         topic = _own_topic(db, topic_id, by)
         topic.status = status
         topic.closed_at = utcnow() if status in TOPIC_FINAL_STATUSES else None
+        if status not in TOPIC_FINAL_STATUSES:
+            topic.closing_message_id = None  # открыли снова: прежний итог уже не итог
 
 
 def close_topic(topic_id: int) -> None:
@@ -89,6 +95,50 @@ def close_topic(topic_id: int) -> None:
         if topic.status not in TOPIC_FINAL_STATUSES:
             topic.status = TopicStatus.CLOSED
             topic.closed_at = utcnow()
+
+
+def close_with_summary(
+    session_id: int, topic_id: int, text_msg: str, status: TopicStatus, per_role: int = 0
+) -> int:
+    """Автор закрывает тему письмом-итогом: письмо и статус в одной транзакции.
+
+    Никого не уведомляет: письма закрытой темы не раздаются, поэтому всё, что в ней ждало, закрыто
+    само. Участники записываются получателями-слушателями — для журнала. Возвращает id итога.
+    """
+    _check_text(text_msg)
+    with SyncSessionFactory.begin() as db:
+        _write_lock(db, session_id)
+        sender = _live_session(db, session_id, utcnow())
+        topic = _own_topic(db, topic_id, sender.agent_id)
+        if topic.status in TOPIC_FINAL_STATUSES:
+            done = db.get(Message, topic.closing_message_id or 0)
+            if done and done.sender_session_id == session_id and done.text_msg == text_msg:
+                return done.id  # повтор запроса
+            raise TopicClosed(f"Topic {topic_id} is {topic.status}")
+        _need_seat(db, topic_id, sender, utcnow(), per_role)  # итог пишет тот, кто тему вёл
+        roles = set(db.scalars(select(Message.sender_id).where(Message.topic_id == topic_id)))
+        roles.update(
+            db.scalars(
+                select(Recipient.agent_id)
+                .join(Message, Message.id == Recipient.message_id)
+                .where(Message.topic_id == topic_id)
+            )
+        )
+        roles.discard(sender.agent_id)
+        msg = Message(
+            topic_id=topic_id,
+            sender_id=sender.agent_id,
+            sender_session_id=session_id,
+            text_msg=text_msg,
+            tokens=estimate_tokens(text_msg),
+            recipients=[Recipient(agent_id=r, need_answer=False) for r in sorted(roles)],
+        )
+        db.add(msg)
+        db.flush()
+        topic.status = status
+        topic.closed_at = utcnow()
+        topic.closing_message_id = msg.id
+        return msg.id
 
 
 def set_priority(topic_id: int, priority: TopicPriority, by: str) -> None:
@@ -144,7 +194,116 @@ def _live_session(db, session_id: int, now: datetime) -> AgentSession:
     return session
 
 
-def send(
+def _check_text(text_msg: str) -> None:
+    if not text_msg.strip():
+        raise Invalid("Message text must not be empty")
+    if "\x00" in text_msg:
+        raise Invalid("Message text must not contain NUL characters")
+
+
+def _seats(db, role: str, now: datetime, topic_id: int | None = None) -> dict[int, set[int]]:
+    """Кто из живых сессий роли участвует в темах: {тема: {сессии}}.
+
+    Участвует тот, кто писал в тему или за кем закреплено письмо, требующее ответа (слушание
+    места не занимает). Всё выводится из писем, отдельно не хранится.
+    """
+    alive = list(
+        db.scalars(
+            select(AgentSession.id).where(
+                AgentSession.agent_id == role,
+                AgentSession.ended_at.is_(None),
+                AgentSession.lease_expires_at > now,
+            )
+        )
+    )
+    wrote = select(Message.topic_id, Message.sender_session_id).where(
+        Message.sender_session_id.in_(alive), Message.sender_id == role
+    )
+    holds = (
+        select(Message.topic_id, Recipient.session_id)
+        .join(Recipient, Recipient.message_id == Message.id)
+        .where(Recipient.session_id.in_(alive), Recipient.need_answer)
+    )
+    if topic_id is not None:
+        wrote, holds = (
+            wrote.where(Message.topic_id == topic_id),
+            holds.where(Message.topic_id == topic_id),
+        )
+    seats: dict[int, set[int]] = defaultdict(set)
+    for tid, sid in [*db.execute(wrote.distinct()), *db.execute(holds.distinct())]:
+        seats[tid].add(sid)
+    return seats
+
+
+def _taken(db, role: str, me: int, now: datetime, per_role: int) -> list[int]:
+    """Темы, где все места моей роли заняты другими сессиями (0 — мест не считаем)."""
+    if not per_role:
+        return []
+    others = select(AgentSession.id).where(
+        AgentSession.agent_id == role,
+        AgentSession.id != me,
+        AgentSession.ended_at.is_(None),
+        AgentSession.lease_expires_at > now,
+    )
+    if db.scalar(others.limit(1)) is None:  # других живых сессий роли нет: занимать места некому
+        return []
+    return [t for t, who in _seats(db, role, now).items() if me not in who and len(who) >= per_role]
+
+
+def _need_seat(db, topic_id: int, session: AgentSession, now: datetime, per_role: int) -> None:
+    if not per_role:
+        return
+    who = _seats(db, session.agent_id, now, topic_id).get(topic_id, set())
+    if session.id not in who and len(who) >= per_role:
+        others = ", ".join(f"#{s}" for s in sorted(who))
+        raise TopicSeat(
+            f"Topic {topic_id} is already handled by session {others} of role "
+            f"{session.agent_id!r}: leave it to that session"
+        )
+
+
+def _write_lock(db, session_id: int) -> None:
+    """Первым делом пустая запись: SQLite берёт замок писателя, и проверки ниже (лимит, повтор)
+    видят состояние, которое никто не поменяет до конца транзакции."""
+    db.execute(
+        update(AgentSession)
+        .where(AgentSession.id == session_id)
+        .values(last_activity_at=AgentSession.last_activity_at)
+        .execution_options(synchronize_session=False)
+    )
+
+
+def _repeated(db, topic_id: int, session_id: int, text_msg: str, reply_to, roles, targets):
+    """id письма, если это то же самое, что эта сессия уже написала последним в теме.
+
+    Так выглядит повтор запроса после потерянного ответа. Появилось в теме что-то ещё —
+    такой же текст снова считается новым письмом.
+    """
+    last = db.scalar(
+        select(Message)
+        .where(Message.topic_id == topic_id)
+        .order_by(Message.id.desc())
+        .limit(1)
+        .options(*_LOAD)
+    )
+    if (
+        last is not None
+        and last.sender_session_id == session_id
+        and last.text_msg == text_msg
+        and last.reply_to == reply_to
+        and {(r.agent_id, r.need_answer) for r in last.recipients} == roles
+        and sorted(a.target for a in last.attachments) == sorted(targets)
+    ):
+        return last.id
+    return None
+
+
+def send(session_id: int, to: Sequence[str], text_msg: str, **kwargs) -> int:
+    """Письмо от сессии, см. send_checked. Возвращает id письма."""
+    return send_checked(session_id, to, text_msg, **kwargs)[0]
+
+
+def send_checked(
     session_id: int,
     to: Sequence[str],
     text_msg: str,
@@ -155,27 +314,40 @@ def send(
     links: Sequence[str] = (),
     to_sessions: Sequence[int] = (),
     limit: int = 0,
-) -> int:
+    dedupe: bool = False,
+    listeners: Sequence[str] = (),
+    per_role: int = 0,
+) -> tuple[int, bool]:
     """Письмо от сессии. `to` — роли (письмо берёт любая их сессия), `to_sessions` — «дать задачу»:
-    письмо сразу закреплено за этими сессиями (read_at появится, когда они получат его через inbox). Новой цепочке нужен topic_id, ответу — reply_to."""
+    письмо сразу закреплено за этими сессиями (read_at появится, когда они получат его через inbox).
+    Новой цепочке нужен topic_id, ответу — reply_to. Ответ роли, чья сессия задала вопрос и жива,
+    закрепляется за этой сессией: у неё контекст разговора.
+
+    `listeners` — роли, которые получают письмо, но отвечать не должны.
+    Возвращает (id письма, повтор ли это). dedupe — не создавать копию при повторе запроса.
+    """
     to = list(dict.fromkeys(to))  # повторы убираем, порядок сохраняем
     to_sessions = list(dict.fromkeys(to_sessions))
-    if not to and not to_sessions:
+    listeners = list(dict.fromkeys(listeners))
+    if not to and not to_sessions and not listeners:
         raise Invalid("A message needs at least one recipient")
-    if not text_msg.strip():
-        raise Invalid("Message text must not be empty")
+    if set(listeners) & set(to):
+        raise Invalid("A role cannot be both a recipient and a listener")
+    _check_text(text_msg)
     with SyncSessionFactory.begin() as db:
+        _write_lock(db, session_id)
         now = utcnow()
         sender = _live_session(db, session_id, now)
         assigned = [_live_session(db, sid, now) for sid in to_sessions]
         roles = [s.agent_id for s in assigned]
-        if len(set(roles)) < len(roles) or set(roles) & set(to):
+        if len(set(roles)) < len(roles) or set(roles) & (set(to) | set(listeners)):
             raise Invalid(
                 "A message can go to one session per role, and not to the same role twice"
             )
-        missing = [a for a in to if db.get(Agent, a) is None]
+        missing = [a for a in [*to, *listeners] if db.get(Agent, a) is None]
         if missing:
             raise NotFound("Unknown recipient(s): " + ", ".join(missing))
+        parent = None
         if reply_to is not None:
             parent = db.get(Message, reply_to)
             if parent is None:
@@ -188,8 +360,17 @@ def send(
         topic = db.get(Topic, topic_id)
         if topic is None:
             raise NotFound(f"Topic {topic_id} not found")
+        if dedupe:
+            targets = [*files, *links]
+            wanted = {(a, True) for a in [*to, *roles]} | {(a, False) for a in listeners}
+            found = _repeated(db, topic_id, session_id, text_msg, reply_to, wanted, targets)
+            if found is not None:
+                return found, True
         if topic.status in TOPIC_FINAL_STATUSES:
             raise TopicClosed(f"Topic {topic_id} is {topic.status}")
+        _need_seat(db, topic_id, sender, now, per_role)
+        for target in assigned:  # вторую сессию роли задачей в ту же тему не посадить
+            _need_seat(db, topic_id, target, now, per_role)
         if limit and sender.agent_id != topic.opened_by:
             in_topic = db.scalar(select(func.count(Message.id)).where(Message.topic_id == topic_id))
             if in_topic >= limit:
@@ -197,6 +378,10 @@ def send(
                     f"Topic {topic_id} reached the limit of {limit} messages; "
                     "only the agent that opened it can write the conclusion"
                 )
+        asker = _asker(db, parent, session_id, now)
+        if asker is not None and asker.agent_id in to:
+            to.remove(asker.agent_id)
+            assigned.append(asker)
         msg = Message(
             topic_id=topic_id,
             reply_to=reply_to,
@@ -205,13 +390,24 @@ def send(
             text_msg=text_msg,
             tokens=estimate_tokens(text_msg),
             recipients=[Recipient(agent_id=a) for a in to]
-            + [Recipient(agent_id=s.agent_id, session_id=s.id) for s in assigned],
+            + [Recipient(agent_id=s.agent_id, session_id=s.id) for s in assigned]
+            + [Recipient(agent_id=a, need_answer=False) for a in listeners],
             attachments=[Attachment(kind=AttachmentKind.FILE, target=f) for f in files]
             + [Attachment(kind=AttachmentKind.WEB, target=u) for u in links],
         )
         db.add(msg)
         db.flush()
-        return msg.id
+        return msg.id, False
+
+
+def _asker(db, parent: Message | None, me: int, now: datetime) -> AgentSession | None:
+    """Живая сессия, написавшая письмо, на которое отвечают (не моя)."""
+    if parent is None or parent.sender_session_id == me:
+        return None
+    session = db.get(AgentSession, parent.sender_session_id)
+    if session.ended_at is not None or session.lease_expires_at <= now:
+        return None  # её нет: ответ достанется любой сессии роли
+    return session
 
 
 def remove_recipient(message_id: int, role: str, by: str) -> None:
@@ -225,12 +421,35 @@ def remove_recipient(message_id: int, role: str, by: str) -> None:
         rec = db.get(Recipient, (message_id, role))
         if rec is None:
             raise NotFound(f"Message {message_id} has no recipient {role!r}")
-        if rec.session_id is not None:
+        if rec.read_at is not None:  # назначенное, но не полученное отозвать можно
             raise Conflict(f"Message {message_id} is already taken by session {rec.session_id}")
         db.delete(rec)
 
 
-def _waiting(role: str, me: int, now: datetime, hold: timedelta, limit: int = 0):
+def add_recipient(
+    message_id: int, role: str, by: str, session_id: int, listener: bool = False
+) -> None:
+    """Ещё один получатель у опубликованного письма: сам текст не меняется. Только роль отправителя."""
+    with SyncSessionFactory.begin() as db:
+        _write_lock(db, session_id)
+        msg = db.get(Message, message_id)
+        if msg is None:
+            raise NotFound(f"Message {message_id} not found")
+        if msg.sender_id != by:
+            raise Forbidden("Only the sender's role can add a recipient")
+        topic = db.get(Topic, msg.topic_id)
+        if topic.status in TOPIC_FINAL_STATUSES:
+            raise TopicClosed(f"Topic {topic.id} is {topic.status}")
+        if db.get(Agent, role) is None:
+            raise NotFound("Unknown recipient(s): " + role)
+        if db.get(Recipient, (message_id, role)) is not None:
+            raise Conflict(f"{role!r} is already a recipient of message {message_id}")
+        db.add(Recipient(message_id=message_id, agent_id=role, need_answer=not listener))
+
+
+def _waiting(
+    role: str, me: int, now: datetime, hold: timedelta, limit: int = 0, taken: Sequence[int] = ()
+):
     """Письма роли, которые сессия `me` должна обработать: свои, свободные или брошенные.
 
     Назначенное, но ещё не выданное через inbox письмо имеет read_at = NULL: ответы в теме его не
@@ -245,7 +464,8 @@ def _waiting(role: str, me: int, now: datetime, hold: timedelta, limit: int = 0)
     Тема, набравшая `limit` писем (0 — без лимита), не раздаётся вовсе: так цикл обрывается и
     никто не остаётся с письмом, на которое нельзя ответить.
     и во всех случаях владелец ещё не ответил в этой теме после того, как взял письмо.
-    Тема должна быть активной.
+    Тема должна быть активной. `taken` — темы, где места роли заняты (см. _taken): их письма мне не
+    идут, кроме слушательских и тех, что держатель не обработал за `hold`.
     """
     owner = aliased(AgentSession)
     reply = aliased(Message)
@@ -273,13 +493,26 @@ def _waiting(role: str, me: int, now: datetime, hold: timedelta, limit: int = 0)
             Recipient.agent_id == role,
             or_(
                 and_(Recipient.session_id == me, ~held_too_long),
-                Recipient.session_id.is_(None),
-                abandoned,
+                # своё письмо роли отправителю не возвращается: оно для других её сессий
+                and_(
+                    Message.sender_session_id != me,
+                    or_(Recipient.session_id.is_(None), abandoned),
+                ),
             ),
             Topic.status.in_(TOPIC_ACTIVE_STATUSES),
             ~answered,
+            # слушатель получил письмо — с ним всё: не держит его и не отдаёт другим
+            or_(Recipient.need_answer, Recipient.read_at.is_(None)),
         )
     )
+    if taken:
+        query = query.where(
+            or_(
+                Message.topic_id.not_in(taken),
+                ~Recipient.need_answer,
+                and_(Recipient.session_id != me, held_too_long),
+            )
+        )
     if limit:
         other = aliased(Message)
         # «есть ли в теме письмо номер limit» стоит O(limit); count(*) пересчитывал бы всю тему
@@ -290,7 +523,11 @@ def _waiting(role: str, me: int, now: datetime, hold: timedelta, limit: int = 0)
 
 
 def inbox(
-    session_id: int, topic_id: int | None = None, hold: timedelta = DEFAULT_HOLD, limit: int = 0
+    session_id: int,
+    topic_id: int | None = None,
+    hold: timedelta = DEFAULT_HOLD,
+    limit: int = 0,
+    per_role: int = 0,
 ) -> MessageOut | None:
     """Одно письмо для сессии (FIFO) или None.
 
@@ -299,13 +536,15 @@ def inbox(
     """
     now = utcnow()
     with SyncSessionFactory.begin() as db:
+        _write_lock(db, session_id)  # две сессии роли не должны занять одно место в теме разом
         role = _live_session(db, session_id, now).agent_id
+        taken = _taken(db, role, session_id, now, per_role)
         mine = Recipient.session_id == session_id
         # начатое, затем назначенное мне, затем остальные; внутри группы super раньше, потом FIFO
         mine_first = case((and_(mine, Recipient.read_at.is_not(None)), 0), (mine, 1), else_=2)
         urgent_first = case((Topic.priority == TopicPriority.SUPER, 0), else_=1)
         q = (
-            _waiting(role, session_id, now, hold, limit)
+            _waiting(role, session_id, now, hold, limit, taken)
             .order_by(mine_first, urgent_first, Message.id)
             .limit(1)
         )
@@ -352,26 +591,32 @@ def inbox(
         return None
 
 
-def holds_claim(session_id: int, hold: timedelta = DEFAULT_HOLD, limit: int = 0) -> bool:
+def holds_claim(
+    session_id: int, hold: timedelta = DEFAULT_HOLD, limit: int = 0, per_role: int = 0
+) -> bool:
     """Занята ли сессия: она получила письмо и ещё не ответила. Назначенное, но не полученное
     письмо занятой не делает, иначе wait и callback о нём бы не сообщали."""
     now = utcnow()
     with SyncSessionFactory() as db:
         role = _live_session(db, session_id, now).agent_id
+        taken = _taken(db, role, session_id, now, per_role)
         q = (
-            _waiting(role, session_id, now, hold, limit)
+            _waiting(role, session_id, now, hold, limit, taken)
             .where(Recipient.session_id == session_id, Recipient.read_at.is_not(None))
             .limit(1)
         )
         return db.execute(q).first() is not None
 
 
-def pending(session_id: int, hold: timedelta = DEFAULT_HOLD, limit: int = 0) -> dict[int, int]:
+def pending(
+    session_id: int, hold: timedelta = DEFAULT_HOLD, limit: int = 0, per_role: int = 0
+) -> dict[int, int]:
     """Сколько писем ждёт сессию по темам: {topic_id: количество}. Ничего не закрепляет."""
     now = utcnow()
     with SyncSessionFactory() as db:
         role = _live_session(db, session_id, now).agent_id
-        rows = db.execute(_waiting(role, session_id, now, hold, limit)).all()
+        taken = _taken(db, role, session_id, now, per_role)
+        rows = db.execute(_waiting(role, session_id, now, hold, limit, taken)).all()
     counts: dict[int, int] = defaultdict(int)
     for _, msg in rows:
         counts[msg.topic_id] += 1
@@ -435,14 +680,63 @@ def fetch_views(
                     )
                 )
             )
+    topic_ids = sorted({m.topic_id for m in messages})
+    spoke: dict[tuple[int, int], datetime] = {}  # (тема, сессия) -> когда писала последний раз
+    topic_state: dict[int, tuple[str, int | None, str]] = {}
+    reply_ids = sorted({m.reply_to for m in messages if m.reply_to})
+    asked: dict[int, str] = {}  # письмо, на которое отвечают -> чьё оно
+    with sessions() as db:
+        for start in range(0, len(topic_ids), 500):
+            chunk = topic_ids[start : start + 500]
+            for tid, sid, last in db.execute(
+                select(Message.topic_id, Message.sender_session_id, func.max(Message.created_at))
+                .where(Message.topic_id.in_(chunk))
+                .group_by(Message.topic_id, Message.sender_session_id)
+            ):
+                spoke[tid, sid] = last.replace(tzinfo=UTC)
+            for tid, status, closing, opener in db.execute(
+                select(Topic.id, Topic.status, Topic.closing_message_id, Topic.opened_by).where(
+                    Topic.id.in_(chunk)
+                )
+            ):
+                topic_state[tid] = (status, closing, opener)
+        for start in range(0, len(reply_ids), 500):
+            chunk = reply_ids[start : start + 500]
+            rows = db.execute(select(Message.id, Message.sender_id).where(Message.id.in_(chunk)))
+            asked.update((mid, sender) for mid, sender in rows)
+
+    def unanswered(m: MessageOut) -> frozenset[str]:
+        # ответ, вернувшийся автору темы, ответа не требует: автор закроет тему итогом
+        opener = topic_state[m.topic_id][2]
+        answered_to = opener if asked.get(m.reply_to) == opener else None
+        return frozenset(
+            r.agent_id
+            for r in m.recipients
+            if r.need_answer
+            and r.agent_id != answered_to
+            and (
+                r.read_at is None
+                or spoke.get((m.topic_id, r.session_id), r.read_at - timedelta(1)) < r.read_at
+            )
+        )
+
     return [
         MessageView(
             **dict(m),
             attended=m.sender_session_id in attended,
             attended_sessions=frozenset(r.session_id for r in m.recipients) & attended,
+            waiting=unanswered(m),
+            closed=topic_state[m.topic_id][0] in TOPIC_FINAL_STATUSES,
+            summary=topic_state[m.topic_id][1] == m.id,
         )
         for m in messages
     ]
+
+
+def seats(topic_id: int, role: str) -> set[int]:
+    """Живые сессии роли, участвующие в теме."""
+    with SyncSessionFactory() as db:
+        return _seats(db, role, utcnow(), topic_id).get(topic_id, set())
 
 
 def token_stats(sessions=SyncSessionFactory, **filters) -> tuple[int, int]:

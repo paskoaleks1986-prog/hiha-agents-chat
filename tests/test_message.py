@@ -73,7 +73,8 @@ def test_settings_validation() -> None:
         RegistrySettings(session_lease_seconds=600, claim_hold_seconds=300)
 
 
-def test_super_topics_first_but_started_work_is_not_dropped(db) -> None:
+def test_super_topics_first_but_started_work_is_not_dropped(db, monkeypatch) -> None:
+    monkeypatch.setattr(get_settings().registry, "topic_sessions_per_role", 0)  # две сессии роли
     dev, t1, t2 = _session("dev"), _session("tester"), _session("tester")
     plain = message.open_topic(dev, "обычная")
     urgent = message.open_topic(dev, "срочная", TopicPriority.SUPER)

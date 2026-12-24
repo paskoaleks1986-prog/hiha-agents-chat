@@ -43,15 +43,21 @@ class StorageSettings(BaseModel):
 
 
 class RegistrySettings(BaseModel):
-    # Claude Code молчит минутами, поэтому lease не секундный. Отдельного heartbeat нет:
-    # активность подтверждают сами действия сессии (send, inbox, pending, вход в wait…)
+    # Claude Code молчит минутами, поэтому lease не секундный. Обычной сессии (CLI, HTTP) отдельный
+    # heartbeat не нужен: активность подтверждают сами действия (send, inbox, pending, вход в wait…)
     session_lease_seconds: int = Field(default=600, gt=0)
+    # срок сессии с keepalive (MCP): процесс подтверждает жизнь каждую треть срока. Убитая сессия
+    # освобождает письма и место в теме через это время, а не через claim_hold_seconds
+    keepalive_lease_seconds: int = Field(default=90, ge=3)
     # максимум, сколько письмо держит сессия: пока оно у сессии, её lease не короче этого срока,
     # а по его истечении письмо может перехватить другая сессия роли
     claim_hold_seconds: int = Field(default=3600, gt=0)
     # защита от зацикливания: столько писем в теме, дальше пишет только открывшая её роль,
     # а письма темы не раздаются. 0 — без лимита
     topic_message_limit: int = Field(default=20, ge=0)
+    # сколько сессий одной роли работают в одной теме (пишут в неё и получают её письма): у роли
+    # в обсуждении один голос. Оркестратор поднимает при необходимости, 0 — без ограничения
+    topic_sessions_per_role: int = Field(default=1, ge=0)
     callback_retries: int = Field(
         default=3, ge=0
     )  # повторов колбэка после сбоя, затем он снимается

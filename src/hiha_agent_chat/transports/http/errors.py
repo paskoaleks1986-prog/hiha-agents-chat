@@ -8,6 +8,7 @@ HTMX-опрос  -> фрагмент <p class="err"> со статусом 200 (
 from html import escape
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -27,6 +28,12 @@ def _reply(request: Request, err: ChatError):
 
 
 def install(app: FastAPI) -> None:
+    @app.exception_handler(RequestValidationError)
+    async def _invalid(request: Request, exc: RequestValidationError):
+        # присланные значения не повторяем: непечатаемый символ в них ронял сам ответ (500)
+        detail = [{k: e[k] for k in ("type", "loc", "msg") if k in e} for e in exc.errors()]
+        return JSONResponse({"detail": detail}, status_code=422)
+
     @app.exception_handler(ChatError)
     @app.exception_handler(SQLAlchemyError)
     async def _known(request: Request, exc: Exception):

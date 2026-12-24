@@ -9,6 +9,7 @@ from datetime import timedelta
 from hiha_agent_chat.clock import utcnow
 from hiha_agent_chat.models import TopicPriority, TopicStatus
 from hiha_agent_chat.schemas.base import MAX_ID
+from hiha_agent_chat.textsafe import one_line
 
 
 def id_arg(value: str) -> int:
@@ -41,6 +42,11 @@ def register(sub) -> None:
     status.add_argument("topic_id", type=id_arg)
     status.add_argument("status", choices=[s.value for s in TopicStatus])
 
+    resolve = cmds.add_parser("resolve", help="Close your topic with a summary letter")
+    resolve.add_argument("session_id", type=id_arg)
+    resolve.add_argument("topic_id", type=id_arg)
+    resolve.add_argument("summary")
+
     send = sub.add_parser("send", help="Send a message on behalf of a session")
     send.add_argument("session_id", type=id_arg)
     send.add_argument("text")
@@ -48,6 +54,7 @@ def register(sub) -> None:
     send.add_argument(
         "--to-session", nargs="+", type=id_arg, default=[], help="Assign to these sessions"
     )
+    send.add_argument("--listen", nargs="+", default=[], help="Roles that only need to know")
     send.add_argument("-t", "--topic", type=id_arg, help="Topic (for a new thread)")
     send.add_argument("-r", "--reply-to", type=id_arg, help="Message id (topic is taken from it)")
     send.add_argument("--file", action="append", default=[], help="Attached file (repeatable)")
@@ -84,13 +91,16 @@ def dispatch(args) -> bool:
                 for t in message.topic_views(args.archive):
                     tag = "  [USER]" if t.attended else ""
                     print(
-                        f"#{t.id}  {t.status}  {t.priority}  {t.title}  (opened by {t.opened_by}){tag}"
+                        f"#{t.id}  {t.status}  {t.priority}  {one_line(t.title)}  (opened by {t.opened_by}){tag}"
                     )
             elif args.topic_command == "open":
                 topic_id = message.open_topic(
                     args.session_id, args.title, TopicPriority(args.priority)
                 )
                 print(f"Тема #{topic_id} открыта")
+            elif args.topic_command == "resolve":
+                mid = message.resolve_topic(args.session_id, args.topic_id, args.summary)
+                print(f"Тема #{args.topic_id} решена, итог — письмо #{mid}")
             elif args.topic_command == "priority":
                 message.set_topic_priority(
                     args.session_id, args.topic_id, TopicPriority(args.priority)
@@ -109,6 +119,7 @@ def dispatch(args) -> bool:
                 files=args.file,
                 links=args.link,
                 to_sessions=args.to_session,
+                listeners=args.listen,
             )
             print(f"Письмо #{msg_id} отправлено")
             for d in message.delivery_status(msg_id):
