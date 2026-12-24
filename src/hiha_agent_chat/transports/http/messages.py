@@ -146,14 +146,16 @@ def pending(session_id: Id):
 async def wait(session_id: Id, timeout: Annotated[int, Query(ge=1, le=60)] = 30):
     """Long-poll: ждёт, пока у свободной сессии появится письмо. 204 — не дождались.
 
-    Вызов не закрепляет письмо (его берёт `inbox`) и продлевает lease, так что клиент
-    (например, MCP-канал) получает уведомление без собственного HTTP-сервера.
+    Вызов не закрепляет письмо (его берёт `inbox`). Lease продлевается один раз при входе в
+    ожидание (максимум 60 с при lease в сотни секунд), дальше цикл только читает очередь.
     Занятая сессия (держит письмо) ничего не ждёт: ответ придёт после её ответа в тему.
     """
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
+    touch = True
     while True:
-        counts = await asyncio.to_thread(message.wait_ready, session_id)
+        counts = await asyncio.to_thread(message.wait_ready, session_id, touch)
+        touch = False
         if counts:
             return [PendingOut(topic_id=t, count=n) for t, n in sorted(counts.items())]
         if loop.time() >= deadline:

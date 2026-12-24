@@ -28,7 +28,6 @@ cli/               __init__ (парсер, main, server, db), commands (log, use
                    registry (agent, session), chat (topic, send, inbox, pending, tokens), msglog
 config/            AppSettings (pydantic-settings, префикс HIHA_), get_settings()
 core/              registry.py, message.py, notify.py (колбэки)
-workers/           session_scheduler.py (фоновое закрытие просроченных сессий)
 db/                engine (sync + async, PRAGMA), session, init (init/drop/check), migrate (Alembic)
 models/            ORM (models_chat, models_user), enums, base
 schemas/           base (UtcDatetime, ReadModel), registry, message (тела запросов), cli (письма, темы)

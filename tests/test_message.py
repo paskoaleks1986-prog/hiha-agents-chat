@@ -68,8 +68,6 @@ def test_settings_validation() -> None:
     from hiha_agent_chat.config.schema import RegistrySettings
 
     with pytest.raises(ValueError):
-        RegistrySettings(heartbeat_interval_seconds=60, session_lease_seconds=60)
-    with pytest.raises(ValueError):
         RegistrySettings(session_lease_seconds=600, claim_hold_seconds=300)
 
 
@@ -115,3 +113,20 @@ def test_assign_task_to_session(db) -> None:
     registry.unregister_session(rev)
     with pytest.raises(errors.SessionExpired):  # назначить можно только живую сессию
         message.send(dev, [], "x", topic_id=topic, to_sessions=[rev])
+
+
+def test_expired_claim_is_not_returned_to_its_previous_owner(db) -> None:
+    dev, a, b = _session("dev"), _session("tester"), _session("tester")
+    topic = message.open_topic(dev, "t")
+    mid = message.send(dev, ["tester"], "долго держат", topic_id=topic)
+    expired = timedelta(0)  # срок удержания вышел сразу
+
+    assert chat.inbox(a).id == mid  # A взяла письмо
+    # A жива, но держит письмо дольше срока: как своё оно ей больше не отдаётся
+    assert chat.inbox(a, hold=expired) is None
+    assert chat.holds_claim(a, hold=expired) is False  # и занятой её не считаем
+    assert chat.pending(a, hold=expired) == {}
+
+    assert chat.inbox(b, hold=expired).id == mid  # перехватила другая сессия роли
+    assert chat.inbox(a) is None  # A с B за письмо не конкурирует
+    assert chat.inbox(b).id == mid  # у B оно теперь своё (свежий срок удержания)

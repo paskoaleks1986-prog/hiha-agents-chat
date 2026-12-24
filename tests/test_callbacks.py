@@ -150,3 +150,14 @@ def test_callback_retries_then_gives_up(db, receiver, monkeypatch) -> None:
     while registry.get_session(tester).callback_url and time.monotonic() < end:
         time.sleep(0.02)
     assert registry.get_session(tester).callback_url is None  # дальше только опрос
+
+
+def test_wait_touches_the_session_once_not_every_second(db, monkeypatch) -> None:
+    c = TestClient(app)
+    tester = _session("tester")
+    touched = []
+    real = registry.heartbeat
+    monkeypatch.setattr(registry, "heartbeat", lambda *a, **kw: touched.append(a) or real(*a, **kw))
+
+    assert c.get(f"{API}/sessions/{tester}/wait", params={"timeout": 3}).status_code == 204
+    assert len(touched) == 1  # только вход в ожидание; цикл внутри читает очередь без записи
