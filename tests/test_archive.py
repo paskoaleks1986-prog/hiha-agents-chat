@@ -34,7 +34,8 @@ def _topic(session: int, to: str, status: TopicStatus | None = None, letters: in
     return topic
 
 
-def test_only_finished_topics_leave_and_numbers_are_not_reused(db) -> None:
+def test_only_finished_topics_leave_and_numbers_are_not_reused(db, monkeypatch) -> None:
+    monkeypatch.setattr(get_settings().registry, "topic_sessions_per_role", 0)  # две сессии роли
     gone, lead = _session("old"), _session("lead")
     done = _topic(gone, "lead", TopicStatus.RESOLVED)
     live = _topic(lead, "lead")
@@ -46,7 +47,8 @@ def test_only_finished_topics_leave_and_numbers_are_not_reused(db) -> None:
     assert (result.topics, result.messages, result.sessions) == (2, 4, 1)
     assert [t.id for t in message.list_topics()] == [live]
     assert {m.topic_id for m in message.history(None)} == {live}
-    assert message.inbox(lead).topic_id == live  # живая сессия и очередь не задеты
+    # очередь не задета: письма темы получает другая сессия роли (своих сессия не получает)
+    assert message.inbox(_session("lead")).topic_id == live
     new = message.open_topic(lead, "новая")
     assert new > closed > done
     assert message.send(lead, ["lead"], "x", topic_id=new) > 6

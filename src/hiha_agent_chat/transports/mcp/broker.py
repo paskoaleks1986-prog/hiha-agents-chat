@@ -48,7 +48,11 @@ class Broker:
         self.attended = attended  # переживает перерегистрацию: задан процессу, а не сессии
         self.cwd = cwd or os.getcwd()
         self.base_url = os.environ.get("HIHA_BROKER_URL") or self._default_url()
-        self.client = client or httpx.Client(base_url=self.base_url, timeout=5)
+        self.client = client or httpx.Client(
+            # дольше, чем сервер ждёт занятую БД (5 с): иначе клиент считает ушедшее письмо потерянным
+            base_url=self.base_url,
+            timeout=15,
+        )
         self.session_id: int | None = None
         self.token: str | None = None
         self._lock = threading.RLock()
@@ -211,6 +215,22 @@ class Broker:
     ) -> dict:
         body = {k: v for k, v in (("status", status), ("priority", priority)) if v}
         return self._call("PATCH", f"/sessions/{{sid}}/topics/{topic_id}", session=True, json=body)
+
+    def close_topic(self, topic_id: int, text_msg: str) -> dict:
+        return self._call(
+            "POST",
+            f"/sessions/{{sid}}/topics/{topic_id}/close",
+            session=True,
+            json={"text_msg": text_msg},
+        )
+
+    def add_recipient(self, message_id: int, agent_id: str, listener: bool = False) -> dict:
+        return self._call(
+            "POST",
+            f"/sessions/{{sid}}/messages/{message_id}/recipients",
+            session=True,
+            json={"agent_id": agent_id, "listener": listener},
+        )
 
     def send(self, **body: Any) -> dict:
         """body: to, to_sessions, text_msg, topic_id, reply_to, files, links."""

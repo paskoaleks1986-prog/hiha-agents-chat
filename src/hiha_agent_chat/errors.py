@@ -69,6 +69,12 @@ class TopicLimit(Conflict):
     code = "topic_limit"
 
 
+class TopicSeat(Conflict):
+    """В теме уже работает другая сессия этой роли (topic_sessions_per_role)."""
+
+    code = "topic_seat"
+
+
 class StorageError(ChatError):
     status = 503
     code = "storage_unavailable"

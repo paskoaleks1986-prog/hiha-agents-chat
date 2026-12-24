@@ -1,7 +1,7 @@
 """HTTP API писем и тем. Роуты переводят HTTP в вызовы core.message, правил здесь нет.
 
 Действия от имени сессии идут под /sessions/{session_id}: так видно, какая сессия пишет и читает.
-Токенов пока нет: любой клиент может назваться любой сессией (минимальная изоляция по session_id).
+Они требуют токен этой сессии (params.Authed); чтение открыто.
 """
 
 import asyncio
@@ -12,11 +12,14 @@ from fastapi import APIRouter, Query, Response
 
 from hiha_agent_chat.core import archive as archives
 from hiha_agent_chat.core import message
+from hiha_agent_chat.models import TopicStatus
 from hiha_agent_chat.schemas.cli import MessageOut, TopicOut
 from hiha_agent_chat.schemas.message import (
     ArchiveOut,
+    CloseIn,
     MessageIn,
     PendingOut,
+    RecipientIn,
     SentOut,
     TokenStats,
     TopicIn,
@@ -102,6 +105,18 @@ def update_topic(session_id: Id, topic_id: Id, data: TopicPatch):
 
 
 @router.post(
+    "/sessions/{session_id}/topics/{topic_id}/close",
+    dependencies=[Authed],
+    response_model=MessageOut,
+    status_code=201,
+)
+def close_with_summary(session_id: Id, topic_id: Id, data: CloseIn):
+    """Автор закрывает тему итогом. Участников не уведомляет: тема закрыта, ждать нечего."""
+    mid = message.resolve_topic(session_id, topic_id, data.text_msg, TopicStatus(data.status))
+    return message.get_message(mid)
+
+
+@router.post(
     "/sessions/{session_id}/messages",
     dependencies=[Authed],
     response_model=SentOut,
@@ -109,18 +124,21 @@ def update_topic(session_id: Id, topic_id: Id, data: TopicPatch):
 )
 def send(session_id: Id, data: MessageIn):
     """Отправка. В ответе `delivery`: сколько живых сессий у каждой роли (0 — некому читать)."""
-    msg_id = message.send(
+    msg_id, duplicate = message.send_once(
         session_id,
         data.to,
         data.text_msg,
         to_sessions=data.to_sessions,
+        listeners=data.listeners,
         topic_id=data.topic_id,
         reply_to=data.reply_to,
         files=data.files,
         links=data.links,
     )
     sent = message.get_message(msg_id)
-    return SentOut(**sent.model_dump(), delivery=message.delivery_status(msg_id))
+    return SentOut(
+        **sent.model_dump(), delivery=message.delivery_status(msg_id), duplicate=duplicate
+    )
 
 
 @router.delete(
@@ -131,6 +149,19 @@ def send(session_id: Id, data: MessageIn):
 def remove_recipient(session_id: Id, message_id: Id, role: str):
     """Отправитель убирает получателя, пока тот не взял письмо."""
     return message.remove_recipient(session_id, message_id, role)
+
+
+@router.post(
+    "/sessions/{session_id}/messages/{message_id}/recipients",
+    dependencies=[Authed],
+    response_model=SentOut,
+    status_code=201,
+)
+def add_recipient(session_id: Id, message_id: Id, data: RecipientIn):
+    """Отправитель добавляет получателя. Текст опубликованного письма не меняется."""
+    message.add_recipient(session_id, message_id, data.agent_id, data.listener)
+    sent = message.get_message(message_id)
+    return SentOut(**sent.model_dump(), delivery=message.delivery_status(message_id))
 
 
 @router.post("/sessions/{session_id}/inbox", dependencies=[Authed], response_model=MessageOut)

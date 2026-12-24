@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 from fastapi.testclient import TestClient
 
+from hiha_agent_chat.config import get_settings
 from hiha_agent_chat.core import message, notify, registry
 from hiha_agent_chat.main import app
 from hiha_agent_chat.schemas.registry import AgentIn, SessionIn
@@ -54,6 +55,7 @@ def _wait_for(got: list, count: int, timeout: float = 3.0) -> None:
 
 
 def test_callback_pushes_to_idle_session_only(db, receiver, monkeypatch) -> None:
+    monkeypatch.setattr(get_settings().registry, "topic_sessions_per_role", 0)  # две сессии роли
     url, got = receiver
     monkeypatch.setattr(notify, "_delay", lambda: 0.05)
     dev, idle, busy = _session("dev"), _session("tester"), _session("tester")
@@ -85,7 +87,8 @@ def test_callback_validation_and_removal(db) -> None:
     assert c.delete(f"{API}/sessions/{sid}/callback").json()["callback_url"] is None
 
 
-def test_delivery_feedback_and_recipient_removal(db) -> None:
+def test_delivery_feedback_and_recipient_removal(db, monkeypatch) -> None:
+    monkeypatch.setattr(get_settings().registry, "topic_sessions_per_role", 0)  # две сессии роли
     c = TestClient(app)
     dev = _session("dev")
     registry.register_agent(AgentIn(id="ghost", role="r"))  # роль без сессий
@@ -96,7 +99,8 @@ def test_delivery_feedback_and_recipient_removal(db) -> None:
         json={"to": ["ghost", "dev"], "text_msg": "кто-нибудь?", "topic_id": topic},
     )
     delivery = {d["agent_id"]: d for d in r.json()["delivery"]}
-    assert delivery["dev"]["online_sessions"] == 1 and delivery["dev"]["warning"] is None
+    # в роли dev только отправитель, а своё письмо он не получит
+    assert delivery["dev"]["online_sessions"] == 0 and "No other" in delivery["dev"]["warning"]
     assert (
         delivery["ghost"]["online_sessions"] == 0
         and "No active sessions" in delivery["ghost"]["warning"]
@@ -108,7 +112,8 @@ def test_delivery_feedback_and_recipient_removal(db) -> None:
     assert [x["agent_id"] for x in c.get(f"{API}/messages/{mid}").json()["recipients"]] == ["dev"]
     assert c.delete(f"{url}/ghost").status_code == 404
 
-    c.post(f"{API}/sessions/{dev}/inbox")  # dev взял своё письмо: убирать поздно
+    colleague = _session("dev")
+    c.post(f"{API}/sessions/{colleague}/inbox")  # коллега по роли взял письмо: убирать поздно
     assert c.delete(f"{url}/dev").status_code == 409
     other = _session("other")
     assert c.delete(f"{API}/sessions/{other}/messages/{mid}/recipients/dev").status_code == 403

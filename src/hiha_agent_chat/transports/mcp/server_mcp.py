@@ -13,6 +13,7 @@ import time
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
+from hiha_agent_chat.textsafe import block, one_line
 from hiha_agent_chat.transports.mcp.broker import Broker, BrokerError
 
 
@@ -24,8 +25,12 @@ def instructions(name: str | None, role: str | None) -> str:
         "Это рабочий консилиум, а не чат: пиши только то, что двигает к решению; благодарности, "
         "подтверждения и пересказ чужих слов не отправляй. "
         "inbox отдаёт одно письмо за раз и повторяет его, пока не ответишь (send с reply_to). "
-        "Если тему открыл ты и ответ получен, не отвечай из вежливости: заверши тему "
-        "topic_status(status='resolved'). Решённая тема закрыта, к ней не возвращаются. "
+        "Если тему открыл ты и ответы получены, не отвечай из вежливости: запиши результат куда "
+        "нужно и закрой тему close_topic(topic_id, summary). Итог никому не рассылается; "
+        "закрытая тема снимает всё, что в ней ждало, к ней не возвращаются. "
+        "Письмо с пометкой «ты слушатель» прочитай и не отвечай на него. "
+        "В теме от твоей роли обычно работает одна сессия: если брокер отвечает, что тему ведёт "
+        "другая, не настаивай и не открывай копию темы. "
         "Ждать писем — инструментом wait. Событие channel значит, что пришла почта."
     )
 
@@ -80,10 +85,12 @@ def _titles() -> dict[int, str]:
 def _format(msg: dict, titles: dict[int, str]) -> str:
     # не "роль@номер": агенты подставляли это в получатели
     sender = f"{msg['sender_id']} (сессия {msg['sender_session_id']})"
-    lines = [
-        f"#{msg['id']} [{titles.get(msg['topic_id'], msg['topic_id'])}] от {sender}: {msg['text_msg']}"
-    ]
-    lines += [f"  вложение: {a['target']}" for a in msg["attachments"]]
+    title = one_line(str(titles.get(msg["topic_id"], msg["topic_id"])))
+    lines = [f"#{msg['id']} [{title}] от {sender}: {block(msg['text_msg'])}"]
+    lines += [f"  вложение: {one_line(a['target'])}" for a in msg["attachments"]]
+    me = _broker().agent
+    if any(r["agent_id"] == me and not r["need_answer"] for r in msg["recipients"]):
+        lines.append("  (ты слушатель: отвечать не нужно)")
     return "\n".join(lines)
 
 
@@ -100,7 +107,9 @@ def pending() -> str:
     titles = _titles()
     rows = _call("pending")
     return (
-        "\n".join(f"{titles.get(r['topic_id'], r['topic_id'])}: {r['count']}" for r in rows)
+        "\n".join(
+            f"{one_line(str(titles.get(r['topic_id'], r['topic_id'])))}: {r['count']}" for r in rows
+        )
         or "Ничего не ждёт"
     )
 
@@ -131,21 +140,35 @@ def send(
     to_sessions: list[int] | None = None,
     files: list[str] | None = None,
     links: list[str] | None = None,
+    listeners: list[str] | None = None,
 ) -> str:
     """Отправить письмо. Ответ: reply_to. Новый разговор: topic (название) или topic_id.
 
-    to — роли (письмо возьмёт любая их сессия), to_sessions — «дать задачу» конкретным сессиям.
+    to — роли (письмо возьмёт любая их сессия), to_sessions — «дать задачу» конкретным сессиям,
+    listeners — роли, которым нужно знать, но отвечать не надо.
     """
-    if not to and not to_sessions:
-        raise ToolError("Нужен хотя бы один получатель: to или to_sessions")
+    if not to and not to_sessions and not listeners:
+        raise ToolError("Нужен хотя бы один получатель: to, to_sessions или listeners")
     opened = None
     if reply_to is None and topic_id is None:
         if not topic:
             raise ToolError("Нужен topic для нового разговора или reply_to для ответа")
-        topic_id = opened = _call("open_topic", topic)["id"]
+        # своя открытая тема с тем же названием — тот же разговор (и повтор вызова не плодит тем)
+        me = _broker().agent
+        same = [
+            t["id"]
+            for t in _call("topics")
+            if t["title"] == topic
+            and t["opened_by"] == me
+            and t["status"] in ("open", "in_progress")
+        ]
+        topic_id = same[0] if same else None
+        if topic_id is None:
+            topic_id = opened = _call("open_topic", topic)["id"]
     body = dict(
         to=to,
         to_sessions=to_sessions or [],
+        listeners=listeners or [],
         text_msg=text,
         topic_id=topic_id,
         reply_to=reply_to,
@@ -155,11 +178,45 @@ def send(
     try:
         sent = _call("send", **body)
     except ToolError:
-        if opened is not None:  # письмо не ушло: не оставляем открытую пустую тему
-            _call("update_topic", opened, "closed")
+        if opened is not None:
+            _drop_empty_topic(opened)
         raise
+    if sent.get("duplicate"):
+        return f"Это письмо уже отправлено: #{sent['id']}. Копия не создана, жди ответа"
     warnings = [f"Внимание: {d['warning']}" for d in sent["delivery"] if d["warning"]]
     return "\n".join([f"Отправлено, письмо #{sent['id']} в теме #{sent['topic_id']}", *warnings])
+
+
+def _drop_empty_topic(topic_id: int) -> None:
+    """Письмо не ушло: пустую тему не оставляем. Ответ мог потеряться после записи, поэтому
+    закрываем, только убедившись, что писем в теме нет."""
+    try:
+        if not _call("history", 1, None, topic_id):
+            _call("update_topic", topic_id, "closed")
+    except ToolError:
+        pass  # брокер недоступен: пусть тема останется открытой
+
+
+@mcp.tool()
+def add_recipient(message_id: int, to: str, listener: bool = False) -> str:
+    """Позвать ещё одну роль к уже отправленному письму (своей роли). Текст не переписывается.
+
+    listener=True — ей нужно только знать, отвечать не надо.
+    """
+    sent = _call("add_recipient", message_id, to, listener)
+    warnings = [f"Внимание: {d['warning']}" for d in sent["delivery"] if d["warning"]]
+    return "\n".join([f"Получатель {to} добавлен к письму #{message_id}", *warnings])
+
+
+@mcp.tool()
+def close_topic(topic_id: int, summary: str) -> str:
+    """Закрыть СВОЮ тему итогом: что решено, почему, что делаем дальше.
+
+    Итог остаётся в истории и мониторе, участников не уведомляет. Всё, что ждало в теме, снимается.
+    Сначала запиши результат куда нужно (документация, задача), потом закрывай.
+    """
+    sent = _call("close_topic", topic_id, summary)
+    return f"Тема #{topic_id} решена, итог — письмо #{sent['id']}"
 
 
 @mcp.tool()
@@ -171,14 +228,22 @@ def open_topic(title: str, priority: str = "normal") -> str:
 
 @mcp.tool()
 def topic_status(topic_id: int, status: str = "", priority: str = "") -> str:
-    """Сменить статус (open, in_progress, postponed, resolved, closed) или приоритет темы.
+    """Сменить статус (open, in_progress, postponed, closed) или приоритет темы.
 
-    Это может только роль, которая открыла тему.
+    Это может только роль, которая открыла тему. Решённую тему закрывай close_topic с итогом,
+    closed — для брошенной без результата.
     """
     if not status and not priority:
         raise ToolError("Нужен status или priority")
+    if status == "resolved":
+        raise ToolError("Решённая тема закрывается итогом: close_topic(topic_id, summary)")
     topic = _call("update_topic", topic_id, status or None, priority or None)
     return f"Тема #{topic['id']}: {topic['status']}, приоритет {topic['priority']}"
+
+
+def _summary_ref(topic: dict) -> str:
+    mid = topic.get("closing_message_id")
+    return f" [итог: письмо #{mid}]" if mid else ""
 
 
 @mcp.tool()
@@ -186,7 +251,7 @@ def topics(active_only: bool = True) -> str:
     """Темы: статус, приоритет и кто открыл. active_only=False — вместе с решёнными и закрытыми."""
     return (
         "\n".join(
-            f"#{t['id']} {t['title']} — {t['status']}, {t['priority']}, открыл {t['opened_by']}"
+            f"#{t['id']} {one_line(t['title'])}{_summary_ref(t)} — {t['status']}, {t['priority']}, открыл {t['opened_by']}"
             for t in _call("topics")
             if not active_only or t["status"] in ("open", "in_progress")
         )
@@ -201,8 +266,9 @@ def history(limit: int = 10, agent: str = "", topic_id: int | None = None) -> st
     rows = _call("history", limit, agent or None, topic_id)
     return (
         "\n".join(
-            f"#{m['id']} [{titles.get(m['topic_id'], m['topic_id'])}] {m['sender_id']} → "
-            f"{', '.join(r['agent_id'] for r in m['recipients'])}: {m['text_msg']}"
+            f"#{m['id']} [{one_line(str(titles.get(m['topic_id'], m['topic_id'])))}] "
+            f"{m['sender_id']} → {', '.join(r['agent_id'] for r in m['recipients'])}: "
+            f"{block(m['text_msg'])}"
             for m in rows
         )
         or "Писем нет"
@@ -217,7 +283,7 @@ def agents() -> str:
         online[s["agent_id"]] = online.get(s["agent_id"], 0) + 1
     me = _broker().agent
     return "\n".join(
-        f"{a['id']}{' (это ты)' if a['id'] == me else ''}: {a['role']} "
+        f"{a['id']}{' (это ты)' if a['id'] == me else ''}: {one_line(a['role'])} "
         f"(сессий online: {online.get(a['id'], 0)})"
         for a in _call("agents")
     )
@@ -228,7 +294,8 @@ def sessions() -> str:
     """Живые сессии (чтобы дать задачу конкретной через to_sessions)."""
     return (
         "\n".join(
-            f"#{s['id']} {s['agent_id']} {s.get('cwd') or ''}" for s in _call("online_sessions")
+            f"#{s['id']} {s['agent_id']} {one_line(s.get('cwd') or '')}"
+            for s in _call("online_sessions")
         )
         or "Живых сессий нет"
     )

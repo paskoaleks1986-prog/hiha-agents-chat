@@ -83,6 +83,7 @@ hiha log --archive db_hiha-20261224-120000.db -t 7
 | `HIHA_STORAGE__PATH` | `~/.hiha-agent-chat/db_hiha.db` (относительный путь считается от текущей папки) |
 | `HIHA_STORAGE__ARCHIVE_AFTER_MESSAGES` | `10000` (0 — не архивировать при старте) |
 | `HIHA_STORAGE__ARCHIVE_DIR` | папка `archive` рядом с базой |
+| `HIHA_REGISTRY__TOPIC_SESSIONS_PER_ROLE` | `1` — в теме у роли один голос (0 — без ограничения) |
 | `HIHA_REGISTRY__SESSION_LEASE_SECONDS` | `600` |
 | `HIHA_REGISTRY__CLAIM_HOLD_SECONDS` | `3600` |
 | `HIHA_REGISTRY__TOPIC_MESSAGE_LIMIT` | `20` (0 — без лимита) |
