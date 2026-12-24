@@ -1,8 +1,8 @@
 """initial_schema
 
-Revision ID: ee055bfe0ba0
+Revision ID: 3cbea4553e03
 Revises: 
-Create Date: 2026-12-23 09:47:25.594988
+Create Date: 2026-12-24 04:07:39.542528
 
 """
 from typing import Sequence, Union
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = 'ee055bfe0ba0'
+revision: str = '3cbea4553e03'
 down_revision: Union[str, Sequence[str], None] = None
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
@@ -25,17 +25,7 @@ def upgrade() -> None:
     sa.Column('id', sa.String(), nullable=False),
     sa.Column('role', sa.String(), nullable=False),
     sa.Column('soul', sa.String(), nullable=True),
-    sa.Column('cwd', sa.String(), nullable=False),
     sa.PrimaryKeyConstraint('id', name=op.f('pk_agents'))
-    )
-    op.create_table('topics',
-    sa.Column('id', sa.Integer(), nullable=False),
-    sa.Column('title', sa.String(), nullable=False),
-    sa.Column('status', sa.String(), nullable=False),
-    sa.Column('created_at', sa.DateTime(), nullable=False),
-    sa.Column('closed_at', sa.DateTime(), nullable=True),
-    sa.CheckConstraint("status IN ('open', 'in_progress', 'postponed', 'resolved', 'closed')", name=op.f('ck_topics_status_valid')),
-    sa.PrimaryKeyConstraint('id', name=op.f('pk_topics'))
     )
     op.create_table('users',
     sa.Column('login', sa.String(), nullable=False),
@@ -46,27 +36,42 @@ def upgrade() -> None:
     sa.Column('id', sa.Integer(), nullable=False),
     sa.Column('agent_id', sa.String(), nullable=False),
     sa.Column('runtime_session_id', sa.String(), nullable=True),
+    sa.Column('cwd', sa.String(), nullable=True),
+    sa.Column('token_hash', sa.String(), nullable=True),
+    sa.Column('callback_url', sa.String(), nullable=True),
     sa.Column('pid', sa.Integer(), nullable=True),
-    sa.Column('status', sa.String(), nullable=False),
     sa.Column('started_at', sa.DateTime(), nullable=False),
     sa.Column('last_activity_at', sa.DateTime(), nullable=False),
     sa.Column('lease_expires_at', sa.DateTime(), nullable=False),
     sa.Column('ended_at', sa.DateTime(), nullable=True),
-    sa.CheckConstraint("status IN ('online', 'offline')", name=op.f('ck_agent_sessions_status_valid')),
     sa.ForeignKeyConstraint(['agent_id'], ['agents.id'], name=op.f('fk_agent_sessions_agent_id_agents')),
     sa.PrimaryKeyConstraint('id', name=op.f('pk_agent_sessions')),
     sa.UniqueConstraint('id', 'agent_id', name=op.f('uq_agent_sessions_id_agent_id'))
     )
     with op.batch_alter_table('agent_sessions', schema=None) as batch_op:
-        batch_op.create_index('session_lease', ['status', 'lease_expires_at'], unique=False)
+        batch_op.create_index('session_lease', ['ended_at', 'lease_expires_at'], unique=False)
 
+    op.create_table('topics',
+    sa.Column('id', sa.Integer(), nullable=False),
+    sa.Column('title', sa.String(), nullable=False),
+    sa.Column('opened_by', sa.String(), nullable=False),
+    sa.Column('status', sa.String(), nullable=False),
+    sa.Column('priority', sa.String(), nullable=False),
+    sa.Column('created_at', sa.DateTime(), nullable=False),
+    sa.Column('closed_at', sa.DateTime(), nullable=True),
+    sa.CheckConstraint("priority IN ('normal', 'super')", name=op.f('ck_topics_priority_valid')),
+    sa.CheckConstraint("status IN ('open', 'in_progress', 'postponed', 'resolved', 'closed')", name=op.f('ck_topics_status_valid')),
+    sa.ForeignKeyConstraint(['opened_by'], ['agents.id'], name=op.f('fk_topics_opened_by_agents')),
+    sa.PrimaryKeyConstraint('id', name=op.f('pk_topics'))
+    )
     op.create_table('messages',
     sa.Column('id', sa.Integer(), nullable=False),
     sa.Column('topic_id', sa.Integer(), nullable=False),
     sa.Column('reply_to', sa.Integer(), nullable=True),
     sa.Column('sender_id', sa.String(), nullable=False),
-    sa.Column('sender_session_id', sa.Integer(), nullable=True),
+    sa.Column('sender_session_id', sa.Integer(), nullable=False),
     sa.Column('text_msg', sa.String(), nullable=False),
+    sa.Column('tokens', sa.Integer(), nullable=False),
     sa.Column('created_at', sa.DateTime(), nullable=False),
     sa.ForeignKeyConstraint(['reply_to', 'topic_id'], ['messages.id', 'messages.topic_id'], name=op.f('fk_messages_reply_to_topic_id_messages')),
     sa.ForeignKeyConstraint(['sender_id'], ['agents.id'], name=op.f('fk_messages_sender_id_agents')),
@@ -103,11 +108,11 @@ def downgrade() -> None:
     op.drop_table('recipients')
     op.drop_table('attachments')
     op.drop_table('messages')
+    op.drop_table('topics')
     with op.batch_alter_table('agent_sessions', schema=None) as batch_op:
         batch_op.drop_index('session_lease')
 
     op.drop_table('agent_sessions')
     op.drop_table('users')
-    op.drop_table('topics')
     op.drop_table('agents')
     # ### end Alembic commands ###

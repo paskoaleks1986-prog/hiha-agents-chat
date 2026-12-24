@@ -1,7 +1,9 @@
+<p class="sum">По фильтру: {{ shown.messages }} писем, ≈{{ shown.total_tokens }} токенов · всего в чате: {{ total.messages }} писем, ≈{{ total.total_tokens }} токенов</p>
 {% for depth, m in rows %}
 <div class="msg" style="margin-left: {{ [depth, 8]|min * 24 }}px">
-  <b>#{{ m.id }} {{ m.sender_id }}</b> → {{ m.recipients|map(attribute="agent_id")|join(", ") }}
-  <small>{{ titles[m.topic_id] }} · {{ (m.created_at|local).strftime("%d.%m %H:%M") }}</small>
+  <b>#{{ m.id }} {{ m.sender_id }}@{{ m.sender_session_id }}</b> →
+  {% for r in m.recipients %}{{ r.agent_id }}{% if r.session_id %}@{{ r.session_id }}{% endif %}{{ " ✓" if r.read_at }}{{ ", " if not loop.last }}{% endfor %}
+  <small>{{ topics[m.topic_id].title }} ({{ topics[m.topic_id].status }}{{ ", super" if topics[m.topic_id].priority == "super" }}) · {{ (m.created_at|local).strftime("%d.%m %H:%M") }} · ≈{{ m.tokens }} ток.</small>
   <pre>{{ m.text_msg }}</pre>
 </div>
 {% else %}

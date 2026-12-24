@@ -13,8 +13,8 @@ def run(monkeypatch, capsys):
     return _run
 
 
-def test_registry_commands(db, run):
-    run("agent", "add", "dev", "--role", "developer", "--cwd", "/p")
+def test_registry_commands(db, run, capsys):
+    run("agent", "add", "dev", "--role", "developer")
     run("session", "start", "dev", "--pid", "7")
     run("session", "start", "dev")  # второй инстанс того же агента
     assert run("session", "list", "--online").count("online") == 2
@@ -23,13 +23,42 @@ def test_registry_commands(db, run):
     assert run("session", "list", "--online").count("#") == 1
     assert run("session", "list").count("#") == 2  # история остаётся
 
-    with pytest.raises(SystemExit, match="offline"):
-        run("session", "heartbeat", "1")
-    with pytest.raises(SystemExit, match="not found"):
-        run("agent", "show", "nope")
+    # ошибки: одна строка в stderr и код 1, без трейса
+    for argv, text in (
+        (("session", "heartbeat", "1"), "Error: Session 1 is offline"),
+        (("agent", "show", "nope"), "Error: Agent 'nope' not found"),
+    ):
+        with pytest.raises(SystemExit) as e:
+            run(*argv)
+        assert e.value.code == 1
+        err = capsys.readouterr().err
+        assert err.startswith(text) and "Traceback" not in err
 
 
 def test_log_and_unknown_args(db, run):
     assert "Писем нет" in run("log", "-n", "3")
     with pytest.raises(SystemExit):
         run("db", "check", "--bad")
+
+
+def test_chat_commands(db, run, capsys):
+    run("agent", "add", "dev", "--role", "developer")
+    run("agent", "add", "tester", "--role", "tester")
+    run("session", "start", "dev")
+    run("session", "start", "tester")
+
+    assert "Тема #1 открыта" in run("topic", "open", "1", "Задача 12")
+    assert "Письмо #1" in run("send", "1", "проверь модуль", "--to", "tester", "-t", "1")
+    assert "тема #1: 1" in run("pending", "2")
+
+    got = run("inbox", "2")  # письмо закрепилось за сессией 2 (tester)
+    assert "проверь модуль" in got and "tester@2" in got
+    assert "Письмо #2" in run("send", "2", "готово", "--to", "dev", "-r", "1")
+    assert "Писем нет" in run("inbox", "2")
+
+    with pytest.raises(SystemExit) as e:  # статус чужой темы
+        run("topic", "status", "2", "1", "closed")
+    assert e.value.code == 1 and "Error: Only the agent that opened" in capsys.readouterr().err
+    assert "closed" in run("topic", "status", "1", "1", "closed")
+    assert "Задача 12" in run("topic", "list")
+    assert "в 2 письмах" in run("tokens") and "в 0 письмах" in run("tokens", "--agent", "ghost")

@@ -15,6 +15,17 @@ class TopicStatus(StrEnum):
 TOPIC_FINAL_STATUSES = frozenset({TopicStatus.RESOLVED, TopicStatus.CLOSED})
 
 
+class TopicPriority(StrEnum):
+    """Приоритет темы (topics.priority): темы super раздаются сессиям раньше обычных."""
+
+    NORMAL = "normal"
+    SUPER = "super"
+
+
+# в этих статусах письма темы раздаются сессиям (inbox); в остальных тема «на паузе» или завершена
+TOPIC_ACTIVE_STATUSES = frozenset({TopicStatus.OPEN, TopicStatus.IN_PROGRESS})
+
+
 class AttachmentKind(StrEnum):
     """Тип вложения (attachments.kind)."""
 

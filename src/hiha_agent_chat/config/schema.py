@@ -10,6 +10,8 @@ DEFAULT_HOME = Path.home() / ".hiha-agent-chat"
 class ServerSettings(BaseModel):
     host: str = "127.0.0.1"
     port: int = Field(default=8765, ge=1, le=65535)
+    # токен сессии для действий от её имени; False только для отладки на своей машине
+    require_token: bool = True
 
 
 class StorageSettings(BaseModel):
@@ -31,8 +33,24 @@ class StorageSettings(BaseModel):
 
 
 class RegistrySettings(BaseModel):
-    heartbeat_interval_seconds: int = Field(default=30, gt=0)
-    session_lease_seconds: int = Field(default=120, gt=0)
+    # Claude Code молчит минутами, поэтому lease не секундный
+    heartbeat_interval_seconds: int = Field(default=60, gt=0)
+    session_lease_seconds: int = Field(default=600, gt=0)  # продлевается любым вызовом сессии
+    # максимум, сколько письмо держит сессия: пока оно у сессии, её lease не короче этого срока,
+    # а по его истечении письмо может перехватить другая сессия роли
+    claim_hold_seconds: int = Field(default=3600, gt=0)
+    expire_check_seconds: int = Field(
+        default=15, gt=0
+    )  # как часто фон закрывает просроченные сессии
+    callback_retries: int = Field(
+        default=3, ge=0
+    )  # повторов колбэка после сбоя, затем он снимается
+    callback_retry_seconds: int = Field(
+        default=10, gt=0
+    )  # пауза перед 1-м повтором, дальше вдвое больше
+    callback_delay_seconds: int = Field(
+        default=5, ge=0
+    )  # пауза перед уведомлением по callback, письма за неё склеиваются
 
     @model_validator(mode="after")
     def _lease_longer_than_heartbeat(self):
@@ -40,6 +58,8 @@ class RegistrySettings(BaseModel):
             raise ValueError(
                 "session_lease_seconds must be greater than heartbeat_interval_seconds"
             )
+        if self.claim_hold_seconds < self.session_lease_seconds:
+            raise ValueError("claim_hold_seconds must not be less than session_lease_seconds")
         return self
 
 

@@ -1,0 +1,161 @@
+"""HTTP API писем и тем. Роуты переводят HTTP в вызовы core.message, правил здесь нет.
+
+Действия от имени сессии идут под /sessions/{session_id}: так видно, какая сессия пишет и читает.
+Токенов пока нет: любой клиент может назваться любой сессией (минимальная изоляция по session_id).
+"""
+
+import asyncio
+from datetime import datetime
+from typing import Annotated
+
+from fastapi import APIRouter, Query, Response
+
+from hiha_agent_chat.core import message
+from hiha_agent_chat.schemas.cli import MessageOut, TopicOut
+from hiha_agent_chat.schemas.message import (
+    MessageIn,
+    PendingOut,
+    SentOut,
+    TokenStats,
+    TopicIn,
+    TopicPatch,
+)
+from hiha_agent_chat.transports.http.params import Authed, Id, OptId
+
+router = APIRouter(prefix="/api/v1", tags=["messages"])
+
+
+@router.get("/topics", response_model=list[TopicOut])
+def list_topics():
+    return message.list_topics()
+
+
+@router.get("/topics/{topic_id}", response_model=TopicOut)
+def get_topic(topic_id: Id):
+    return message.get_topic(topic_id)
+
+
+@router.get("/messages", response_model=list[MessageOut])
+def history(
+    limit: int = Query(50, ge=1, le=500),
+    after_id: OptId = None,
+    before_id: OptId = None,
+    since: datetime | None = None,
+    agent_id: str | None = None,
+    topic_id: int | None = None,
+):
+    """Журнал писем от старых к новым (последние `limit`). agent_id — отправитель или получатель."""
+    return message.history(
+        limit,
+        after_id=after_id,
+        before_id=before_id,
+        since=since,
+        agent_id=agent_id,
+        topic_id=topic_id,
+    )
+
+
+@router.get("/messages/tokens", response_model=TokenStats)
+def token_stats(
+    since: datetime | None = None,
+    agent_id: str | None = None,
+    topic_id: OptId = None,
+):
+    """Оценка токенов в письмах: всего или по теме, агенту, периоду (фильтры как у журнала)."""
+    return message.token_stats(since=since, agent_id=agent_id, topic_id=topic_id)
+
+
+@router.get("/messages/{message_id}", response_model=MessageOut)
+def get_message(message_id: Id):
+    return message.get_message(message_id)
+
+
+@router.post(
+    "/sessions/{session_id}/topics", dependencies=[Authed], response_model=TopicOut, status_code=201
+)
+def open_topic(session_id: Id, data: TopicIn):
+    """Тему открывает роль сессии; потом только она может менять статус."""
+    return message.get_topic(message.open_topic(session_id, data.title, data.priority))
+
+
+@router.patch(
+    "/sessions/{session_id}/topics/{topic_id}", dependencies=[Authed], response_model=TopicOut
+)
+def update_topic(session_id: Id, topic_id: Id, data: TopicPatch):
+    """Статус и приоритет меняет только роль, открывшая тему."""
+    if data.status is not None:
+        message.set_topic_status(session_id, topic_id, data.status)
+    if data.priority is not None:
+        message.set_topic_priority(session_id, topic_id, data.priority)
+    return message.get_topic(topic_id)
+
+
+@router.post(
+    "/sessions/{session_id}/messages",
+    dependencies=[Authed],
+    response_model=SentOut,
+    status_code=201,
+)
+def send(session_id: Id, data: MessageIn):
+    """Отправка. В ответе `delivery`: сколько живых сессий у каждой роли (0 — некому читать)."""
+    msg_id = message.send(
+        session_id,
+        data.to,
+        data.text_msg,
+        to_sessions=data.to_sessions,
+        topic_id=data.topic_id,
+        reply_to=data.reply_to,
+        files=data.files,
+        links=data.links,
+    )
+    sent = message.get_message(msg_id)
+    return SentOut(**sent.model_dump(), delivery=message.delivery_status(msg_id))
+
+
+@router.delete(
+    "/sessions/{session_id}/messages/{message_id}/recipients/{role}",
+    dependencies=[Authed],
+    response_model=MessageOut,
+)
+def remove_recipient(session_id: Id, message_id: Id, role: str):
+    """Отправитель убирает получателя, пока тот не взял письмо."""
+    return message.remove_recipient(session_id, message_id, role)
+
+
+@router.post("/sessions/{session_id}/inbox", dependencies=[Authed], response_model=MessageOut)
+def take_next(session_id: Id, topic_id: OptId = None):
+    """Берёт следующее письмо (FIFO) и закрепляет за сессией. 204 — писем нет.
+
+    Это POST, потому что вызов меняет состояние: письмо переходит к сессии.
+    """
+    msg = message.inbox(session_id, topic_id)
+    if msg is None:
+        return Response(status_code=204)  # писем нет; тела у ответа нет
+    return msg
+
+
+@router.get(
+    "/sessions/{session_id}/pending", dependencies=[Authed], response_model=list[PendingOut]
+)
+def pending(session_id: Id):
+    """Сколько писем ждёт сессию по темам. Ничего не закрепляет."""
+    return [PendingOut(topic_id=t, count=n) for t, n in sorted(message.pending(session_id).items())]
+
+
+@router.get("/sessions/{session_id}/wait", dependencies=[Authed], response_model=list[PendingOut])
+async def wait(session_id: Id, timeout: Annotated[int, Query(ge=1, le=60)] = 30):
+    """Long-poll: ждёт, пока у свободной сессии появится письмо. 204 — не дождались.
+
+    Вызов не закрепляет письмо (его берёт `inbox`) и продлевает lease, так что клиент
+    (например, MCP-канал) получает уведомление без собственного HTTP-сервера.
+    Занятая сессия (держит письмо) ничего не ждёт: ответ придёт после её ответа в тему.
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while True:
+        counts = await asyncio.to_thread(message.wait_ready, session_id)
+        if counts:
+            return [PendingOut(topic_id=t, count=n) for t, n in sorted(counts.items())]
+        if loop.time() >= deadline:
+            return Response(status_code=204)
+        await asyncio.sleep(min(1.0, max(0.0, deadline - loop.time())))

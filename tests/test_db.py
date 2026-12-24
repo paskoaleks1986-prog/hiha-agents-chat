@@ -42,7 +42,7 @@ def test_drop_db_removes_files_and_is_idempotent() -> None:
 
     init_db()
     with sync_engine.begin() as conn:  # запись создаёт -wal
-        conn.execute(text("INSERT INTO agents (id, role, cwd) VALUES ('a', 'r', '.')"))
+        conn.execute(text("INSERT INTO agents (id, role) VALUES ('a', 'r')"))
 
     assert drop_db() is True
     assert not path.exists()

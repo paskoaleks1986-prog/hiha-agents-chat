@@ -1,43 +1,37 @@
-"""Контракты чтения из БД: то, что репозитории отдают CLI и монитору."""
+"""Контракты чтения чата из БД: письма и темы. Их отдают CLI, монитор и HTTP API."""
 
-from datetime import datetime
-
-from pydantic import BaseModel, ConfigDict
+from hiha_agent_chat.schemas.base import ReadModel, UtcDatetime
 
 
-class _Out(BaseModel):
-    model_config = ConfigDict(from_attributes=True, frozen=True)
-
-
-class RecipientOut(_Out):
+class RecipientOut(ReadModel):
     agent_id: str
-    read_at: datetime | None = None
+    session_id: int | None = None  # сессия, которая взяла письмо; пусто — письмо свободно
+    read_at: UtcDatetime | None = None
 
 
-class AttachmentOut(_Out):
+class AttachmentOut(ReadModel):
     kind: str
     target: str
 
 
-class MessageOut(_Out):
+class MessageOut(ReadModel):
     id: int
     topic_id: int
     reply_to: int | None
     sender_id: str
+    sender_session_id: int
     text_msg: str
-    created_at: datetime
+    tokens: int
+    created_at: UtcDatetime
     recipients: list[RecipientOut]
     attachments: list[AttachmentOut]
 
 
-class TopicOut(_Out):
+class TopicOut(ReadModel):
     id: int
     title: str
     status: str
-    created_at: datetime
-    closed_at: datetime | None = None
-
-
-class AgentOut(_Out):
-    id: str
-    role: str
+    priority: str
+    opened_by: str
+    created_at: UtcDatetime
+    closed_at: UtcDatetime | None = None

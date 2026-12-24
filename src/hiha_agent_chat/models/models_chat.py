@@ -14,7 +14,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship  # type: ignore
 from hiha_agent_chat.clock import utcnow
 
 from .base import Base
-from .enums import AttachmentKind, SessionStatus, TopicStatus
+from .enums import AttachmentKind, TopicPriority, TopicStatus
 
 
 def _in(column: str, enum) -> str:
@@ -31,25 +31,28 @@ class Agent(Base):
     id: Mapped[str] = mapped_column(primary_key=True)
     role: Mapped[str]  # роль в проекте, имя агента
     soul: Mapped[str | None]  # личность-может быть null
-    cwd: Mapped[str]  # ???
 
 
 class AgentSession(Base):
-    """Запущенный экземпляр агента. У одного агента может быть несколько сессий одновременно."""
+    """Инстанс агента (роли). Одновременно у роли может быть несколько сессий.
+
+    Живость не хранится флагом: сессия online, пока ended_at IS NULL и lease_expires_at в будущем.
+    """
 
     __tablename__ = "agent_sessions"
     __table_args__ = (
         UniqueConstraint("id", "agent_id"),
-        CheckConstraint(_in("status", SessionStatus), name="status_valid"),
-        Index("session_lease", "status", "lease_expires_at"),
+        Index("session_lease", "ended_at", "lease_expires_at"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     # роль агента сессии
     agent_id: Mapped[str] = mapped_column(ForeignKey("agents.id"))
     runtime_session_id: Mapped[str | None]  # id сессии во внешнем runtime (Claude Code и т.п.)
+    cwd: Mapped[str | None]  # каталог, в котором работает инстанс
+    token_hash: Mapped[str | None]  # sha256 токена сессии; сам токен хранится только у клиента
+    callback_url: Mapped[str | None]  # куда стучать о новых письмах; пусто — только опрос
     pid: Mapped[int | None]  # только справочно: online определяется статусом и lease
-    status: Mapped[str] = mapped_column(default=SessionStatus.ONLINE)
     started_at: Mapped[datetime]
     last_activity_at: Mapped[datetime]
     lease_expires_at: Mapped[datetime]  # после этого момента сессия считается offline
@@ -63,11 +66,18 @@ class Topic(Base):
     """
 
     __tablename__ = "topics"
-    __table_args__ = (CheckConstraint(_in("status", TopicStatus), name="status_valid"),)
+    __table_args__ = (
+        CheckConstraint(_in("status", TopicStatus), name="status_valid"),
+        CheckConstraint(_in("priority", TopicPriority), name="priority_valid"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     title: Mapped[str]  # имя топика не меняется после создания
+    opened_by: Mapped[str] = mapped_column(
+        ForeignKey("agents.id")
+    )  # роль-автор; только она закрывает топик
     status: Mapped[str] = mapped_column(default=TopicStatus.OPEN)
+    priority: Mapped[str] = mapped_column(default=TopicPriority.NORMAL)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     closed_at: Mapped[datetime | None]
 
@@ -86,16 +96,13 @@ class Message(Base):
     topic_id: Mapped[int] = mapped_column(ForeignKey("topics.id"))
     reply_to: Mapped[int | None]
     sender_id: Mapped[str] = mapped_column(ForeignKey("agents.id"))
-    sender_session_id: Mapped[int | None]
+    sender_session_id: Mapped[int]  # письмо отправляет сессия (инстанс), не роль
     text_msg: Mapped[str]
+    tokens: Mapped[int]  # оценка токенов текста (tokens.estimate_tokens), считается при отправке
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     recipients: Mapped[list["Recipient"]] = relationship()
     attachments: Mapped[list["Attachment"]] = relationship()
-
-    @property
-    def agent_id(self) -> str:  # так письмо ждёт msglog.py
-        return self.sender_id
 
 
 class Recipient(Base):

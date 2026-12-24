@@ -1,23 +1,21 @@
 """Реестр агентов и сессий: бизнес-логика без SQL и без HTTP."""
 
+import hashlib
+import hmac
+import secrets
 from datetime import datetime, timedelta
 
 from hiha_agent_chat.clock import utcnow
 from hiha_agent_chat.config import get_settings
-from hiha_agent_chat.schemas.registry import AgentIn, AgentRead, SessionIn, SessionRead
+from hiha_agent_chat.errors import NotFound, SessionExpired, Unauthorized, log
+from hiha_agent_chat.schemas.registry import (
+    AgentIn,
+    AgentRead,
+    SessionIn,
+    SessionRead,
+    SessionStarted,
+)
 from hiha_agent_chat.storage.repositories import registry as repo
-
-
-class RegistryError(Exception):
-    pass
-
-
-class NotFound(RegistryError):
-    pass
-
-
-class SessionExpired(RegistryError):
-    """Сессия уже offline или её lease истёк: клиенту нужно зарегистрировать новую."""
 
 
 def _now() -> datetime:
@@ -28,14 +26,15 @@ def _lease_until(now: datetime) -> datetime:
     return now + timedelta(seconds=get_settings().registry.session_lease_seconds)
 
 
-def register_agent(data: AgentIn) -> AgentRead:
+def register_agent(data: AgentIn) -> tuple[AgentRead, bool]:
+    """Создаёт агента или обновляет. Второе значение: True — агент создан, False — обновлён."""
     return repo.upsert_agent(data)
 
 
 def get_agent(agent_id: str) -> AgentRead:
     agent = repo.get_agent(agent_id)
     if agent is None:
-        raise NotFound(f"agent {agent_id!r} not found")
+        raise NotFound(f"Agent {agent_id!r} not found")
     return agent
 
 
@@ -43,17 +42,31 @@ def list_agents() -> list[AgentRead]:
     return repo.list_agents()
 
 
-def register_session(data: SessionIn) -> SessionRead:
-    """Новая сессия. У агента их может быть несколько одновременно."""
+def _hash(token: str) -> str:
+    # токен случайный и длинный, поэтому достаточно быстрого хеша без соли
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def register_session(data: SessionIn) -> SessionStarted:
+    """Новая сессия. У агента их может быть несколько одновременно. Токен отдаётся один раз."""
     get_agent(data.agent_id)
     now = _now()
-    return repo.add_session(data, now, _lease_until(now))
+    token = secrets.token_urlsafe(32)
+    session = repo.add_session(data, now, _lease_until(now), token_hash=_hash(token))
+    return SessionStarted(**session.model_dump(), token=token)
+
+
+def authenticate(session_id: int, token: str | None) -> None:
+    """Проверяет токен сессии. Неизвестная сессия и неверный токен неотличимы (401)."""
+    stored = repo.get_token_hash(session_id)
+    if not token or stored is None or not hmac.compare_digest(_hash(token), stored):
+        raise Unauthorized("Invalid or missing session token")
 
 
 def get_session(session_id: int) -> SessionRead:
     session = repo.get_session(session_id)
     if session is None:
-        raise NotFound(f"session {session_id} not found")
+        raise NotFound(f"Session {session_id} not found")
     return session
 
 
@@ -65,12 +78,24 @@ def list_online_sessions(agent_id: str | None = None) -> list[SessionRead]:
     return repo.list_online(_now(), agent_id)
 
 
-def heartbeat(session_id: int) -> SessionRead:
+def heartbeat(session_id: int, holding: bool = False) -> SessionRead:
+    """Продлевает lease. holding=True — сессия держит письмо, срок берётся claim_hold_seconds."""
     now = _now()
-    session = repo.extend_lease(session_id, now, _lease_until(now))
+    seconds = get_settings().registry.claim_hold_seconds if holding else None
+    until = now + timedelta(seconds=seconds) if seconds else _lease_until(now)
+    session = repo.extend_lease(session_id, now, until)
     if session is None:
         get_session(session_id)  # NotFound, если такой сессии нет вовсе
-        raise SessionExpired(f"session {session_id} is offline")
+        raise SessionExpired(f"Session {session_id} is offline or its lease has expired")
+    return session
+
+
+def set_callback(session_id: int, url: str | None) -> SessionRead:
+    """Регистрирует (url) или снимает (None) callback сессии. Вызов продлевает lease."""
+    heartbeat(session_id)  # NotFound / SessionExpired, если сессия не жива
+    session = repo.set_callback(session_id, url)
+    if session is None:  # закрылась между проверкой и записью
+        raise SessionExpired(f"Session {session_id} is offline or its lease has expired")
     return session
 
 
@@ -82,4 +107,7 @@ def unregister_session(session_id: int) -> SessionRead:
 
 def expire_sessions() -> int:
     """Фиксирует offline для сессий с истёкшим lease. Возвращает, сколько закрыто."""
-    return repo.mark_expired(_now())
+    closed = repo.mark_expired(_now())
+    if closed:
+        log.info("Closed %d session(s) with an expired lease", closed)
+    return closed

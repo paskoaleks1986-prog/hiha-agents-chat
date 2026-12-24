@@ -1,36 +1,96 @@
 from collections import defaultdict
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from sqlalchemy import or_, select, update
-from sqlalchemy.orm import selectinload
+from sqlalchemy import and_, case, func, or_, select, update
+from sqlalchemy.orm import aliased, selectinload
 
 from hiha_agent_chat.clock import utcnow
 from hiha_agent_chat.db import SyncSessionFactory
-from hiha_agent_chat.models import Attachment, Message, Recipient, Topic
-from hiha_agent_chat.models.enums import TOPIC_FINAL_STATUSES, AttachmentKind, TopicStatus
+from hiha_agent_chat.errors import (
+    Conflict,
+    Forbidden,
+    Invalid,
+    NotFound,
+    SessionExpired,
+    TopicClosed,
+    log,
+)
+from hiha_agent_chat.models import Agent, AgentSession, Attachment, Message, Recipient, Topic
+from hiha_agent_chat.models.enums import (
+    TOPIC_ACTIVE_STATUSES,
+    TOPIC_FINAL_STATUSES,
+    AttachmentKind,
+    TopicPriority,
+    TopicStatus,
+)
 from hiha_agent_chat.schemas.cli import MessageOut, TopicOut
-from hiha_agent_chat.storage.repositories.agent_and_session import touch_in
+from hiha_agent_chat.tokens import estimate_tokens
 
+DEFAULT_HOLD = timedelta(hours=1)  # реальное значение приходит из настроек через core.message
 _LOAD = (selectinload(Message.recipients), selectinload(Message.attachments))
 
 
 # --- темы ---
 
 
-def create_topic(title: str) -> int:
+def create_topic(title: str, opened_by: str, priority: TopicPriority = TopicPriority.NORMAL) -> int:
+    if not title.strip():
+        raise Invalid("Topic title must not be empty")
     with SyncSessionFactory.begin() as db:
-        topic = Topic(title=title)
+        if db.get(Agent, opened_by) is None:
+            raise NotFound(f"Agent {opened_by!r} not found")
+        topic = Topic(title=title, opened_by=opened_by, priority=priority)
         db.add(topic)
         db.flush()
         return topic.id
 
 
-def set_status(topic_id: int, status: TopicStatus) -> None:
+def _own_topic(db, topic_id: int, by: str) -> Topic:
+    """Тема, которую вправе менять роль `by`: только та, что её открыла."""
+    topic = db.get(Topic, topic_id)
+    if topic is None:
+        raise NotFound(f"Topic {topic_id} not found")
+    if by != topic.opened_by:
+        raise Forbidden("Only the agent that opened the topic can change it")
+    return topic
+
+
+def set_status(topic_id: int, status: TopicStatus, by: str) -> None:
+    """Меняет статус темы. Правило: меняет только роль, открывшая тему."""
+    try:
+        status = TopicStatus(status)
+    except ValueError:
+        raise Invalid(f"Unknown topic status {status!r}") from None
     with SyncSessionFactory.begin() as db:
-        topic = db.get_one(Topic, topic_id)
+        topic = _own_topic(db, topic_id, by)
         topic.status = status
         topic.closed_at = utcnow() if status in TOPIC_FINAL_STATUSES else None
+
+
+def set_priority(topic_id: int, priority: TopicPriority, by: str) -> None:
+    try:
+        priority = TopicPriority(priority)
+    except ValueError:
+        raise Invalid(f"Unknown topic priority {priority!r}") from None
+    with SyncSessionFactory.begin() as db:
+        _own_topic(db, topic_id, by).priority = priority
+
+
+def get_topic(topic_id: int) -> TopicOut:
+    with SyncSessionFactory() as db:
+        topic = db.get(Topic, topic_id)
+        if topic is None:
+            raise NotFound(f"Topic {topic_id} not found")
+        return TopicOut.model_validate(topic)
+
+
+def get_message(message_id: int) -> MessageOut:
+    with SyncSessionFactory() as db:
+        msg = db.scalar(select(Message).where(Message.id == message_id).options(*_LOAD))
+        if msg is None:
+            raise NotFound(f"Message {message_id} not found")
+        return MessageOut.model_validate(msg)
 
 
 def topics() -> list[TopicOut]:
@@ -43,8 +103,18 @@ def topics() -> list[TopicOut]:
 # --- письма ---
 
 
+def _live_session(db, session_id: int, now: datetime) -> AgentSession:
+    """Сессия, от имени которой можно работать: существует, не закрыта, lease не истёк."""
+    session = db.get(AgentSession, session_id)
+    if session is None:
+        raise NotFound(f"Session {session_id} not found")
+    if session.ended_at is not None or session.lease_expires_at <= now:
+        raise SessionExpired(f"Session {session_id} is offline or its lease has expired")
+    return session
+
+
 def send(
-    sender_id: str,
+    session_id: int,
     to: Sequence[str],
     text_msg: str,
     *,
@@ -52,18 +122,51 @@ def send(
     reply_to: int | None = None,
     files: Sequence[str] = (),
     links: Sequence[str] = (),
+    to_sessions: Sequence[int] = (),
 ) -> int:
-    """Новой цепочке нужен topic_id, ответу хватает reply_to."""
+    """Письмо от сессии. `to` — роли (письмо берёт любая их сессия), `to_sessions` — «дать задачу»:
+    письмо сразу закреплено за этими сессиями. Новой цепочке нужен topic_id, ответу — reply_to."""
+    to = list(dict.fromkeys(to))  # повторы убираем, порядок сохраняем
+    to_sessions = list(dict.fromkeys(to_sessions))
+    if not to and not to_sessions:
+        raise Invalid("A message needs at least one recipient")
+    if not text_msg.strip():
+        raise Invalid("Message text must not be empty")
     with SyncSessionFactory.begin() as db:
+        now = utcnow()
+        sender = _live_session(db, session_id, now)
+        assigned = [_live_session(db, sid, now) for sid in to_sessions]
+        roles = [s.agent_id for s in assigned]
+        if len(set(roles)) < len(roles) or set(roles) & set(to):
+            raise Invalid(
+                "A message can go to one session per role, and not to the same role twice"
+            )
+        missing = [a for a in to if db.get(Agent, a) is None]
+        if missing:
+            raise NotFound("Unknown recipient(s): " + ", ".join(missing))
         if reply_to is not None:
-            topic_id = db.get_one(Message, reply_to).topic_id
+            parent = db.get(Message, reply_to)
+            if parent is None:
+                raise NotFound(f"Message {reply_to} not found")
+            if topic_id not in (None, parent.topic_id):
+                raise Invalid("topic_id does not match the topic of reply_to")
+            topic_id = parent.topic_id
+        if topic_id is None:
+            raise Invalid("topic_id or reply_to is required")
+        topic = db.get(Topic, topic_id)
+        if topic is None:
+            raise NotFound(f"Topic {topic_id} not found")
+        if topic.status in TOPIC_FINAL_STATUSES:
+            raise TopicClosed(f"Topic {topic_id} is {topic.status}")
         msg = Message(
             topic_id=topic_id,
             reply_to=reply_to,
-            sender_id=sender_id,
-            sender_session_id=touch_in(db, sender_id).id,
+            sender_id=sender.agent_id,
+            sender_session_id=session_id,
             text_msg=text_msg,
-            recipients=[Recipient(agent_id=a) for a in to],
+            tokens=estimate_tokens(text_msg),
+            recipients=[Recipient(agent_id=a) for a in to]
+            + [Recipient(agent_id=s.agent_id, session_id=s.id, read_at=now) for s in assigned],
             attachments=[Attachment(kind=AttachmentKind.FILE, target=f) for f in files]
             + [Attachment(kind=AttachmentKind.WEB, target=u) for u in links],
         )
@@ -72,53 +175,155 @@ def send(
         return msg.id
 
 
-def inbox(agent_id: str) -> list[MessageOut]:
-    """Отдаёт непрочитанные письма и помечает их прочитанными."""
-    unread = (Recipient.agent_id == agent_id, Recipient.read_at.is_(None))
+def remove_recipient(message_id: int, role: str, by: str) -> None:
+    """Отправитель убирает получателя, пока тот не взял письмо. Только роль отправителя."""
     with SyncSessionFactory.begin() as db:
-        if db.scalar(select(Recipient.message_id).where(*unread).limit(1)) is None:
-            return []  # пустой опрос не должен продлевать сессию
-        session_id = touch_in(db, agent_id).id
-        ids = db.scalars(
-            update(Recipient)
-            .where(*unread)
-            .values(read_at=utcnow(), session_id=session_id)
-            .returning(Recipient.message_id)
-            .execution_options(synchronize_session=False)
-        ).all()
-        rows = db.scalars(
-            select(Message).where(Message.id.in_(ids)).options(*_LOAD).order_by(Message.id)
+        msg = db.get(Message, message_id)
+        if msg is None:
+            raise NotFound(f"Message {message_id} not found")
+        if msg.sender_id != by:
+            raise Forbidden("Only the sender's role can remove a recipient")
+        rec = db.get(Recipient, (message_id, role))
+        if rec is None:
+            raise NotFound(f"Message {message_id} has no recipient {role!r}")
+        if rec.session_id is not None:
+            raise Conflict(f"Message {message_id} is already taken by session {rec.session_id}")
+        db.delete(rec)
+
+
+def _waiting(role: str, me: int, now: datetime, hold: timedelta):
+    """Письма роли, которые сессия `me` должна обработать: свои, свободные или брошенные.
+
+    - своё: Recipient.session_id == me;
+    - свободное: session_id пуст;
+    - брошенное: сессия-владелец закрыта, её lease истёк или письмо у неё дольше `hold`;
+    и во всех случаях владелец ещё не ответил в этой теме после того, как взял письмо.
+    Тема должна быть активной.
+    """
+    owner = aliased(AgentSession)
+    reply = aliased(Message)
+    answered = (
+        select(reply.id)
+        .where(
+            reply.topic_id == Message.topic_id,
+            reply.sender_session_id == Recipient.session_id,
+            reply.created_at >= Recipient.read_at,  # ответ после того, как письмо взято
         )
-        return [MessageOut.model_validate(m) for m in rows]
+        .exists()
+    )
+    held_too_long = Recipient.read_at <= now - hold
+    abandoned = or_(owner.ended_at.is_not(None), owner.lease_expires_at <= now, held_too_long)
+    return (
+        select(Recipient, Message)
+        .join(Message, Message.id == Recipient.message_id)
+        .join(Topic, Topic.id == Message.topic_id)
+        .outerjoin(owner, owner.id == Recipient.session_id)
+        .where(
+            Recipient.agent_id == role,
+            or_(
+                and_(Recipient.session_id == me, ~held_too_long),
+                Recipient.session_id.is_(None),
+                abandoned,
+            ),
+            Topic.status.in_(TOPIC_ACTIVE_STATUSES),
+            ~answered,
+        )
+    )
 
 
-def newest_unread(agent_id: str) -> tuple[int, str] | None:
-    """(id, отправитель) самого нового непрочитанного письма. Ничего не помечает."""
-    with SyncSessionFactory() as db:
-        row = db.execute(
-            select(Message.id, Message.sender_id)
-            .join(Message.recipients)
-            .where(Recipient.agent_id == agent_id, Recipient.read_at.is_(None))
-            .order_by(Message.id.desc())
+def inbox(
+    session_id: int, topic_id: int | None = None, hold: timedelta = DEFAULT_HOLD
+) -> MessageOut | None:
+    """Одно письмо для сессии (FIFO) или None.
+
+    Сначала письма, уже закреплённые за сессией, потом самое старое свободное или брошенное.
+    Взятое письмо закрепляется за сессией (session_id, read_at = момент взятия).
+    """
+    now = utcnow()
+    with SyncSessionFactory.begin() as db:
+        role = _live_session(db, session_id, now).agent_id
+        mine_first = case((Recipient.session_id == session_id, 0), else_=1)
+        # свои письма первыми (начатое доделываем), внутри группы super раньше обычных, затем FIFO
+        urgent_first = case((Topic.priority == TopicPriority.SUPER, 0), else_=1)
+        q = (
+            _waiting(role, session_id, now, hold)
+            .order_by(mine_first, urgent_first, Message.id)
             .limit(1)
-        ).first()
-    return (row.id, row.sender_id) if row else None
+        )
+        if topic_id is not None:
+            q = q.where(Message.topic_id == topic_id)
+        for _ in range(3):  # конкурент мог забрать письмо между выбором и закреплением
+            row = db.execute(q).first()
+            if row is None:
+                return None
+            rec, msg = row
+            if rec.session_id != session_id:
+                claimed = db.execute(
+                    update(Recipient)
+                    .where(
+                        Recipient.message_id == rec.message_id,
+                        Recipient.agent_id == role,
+                        Recipient.session_id.is_(None)
+                        if rec.session_id is None
+                        else Recipient.session_id == rec.session_id,
+                    )
+                    .values(session_id=session_id, read_at=now)
+                    .execution_options(synchronize_session=False)
+                ).rowcount
+                if not claimed:
+                    log.warning(
+                        "Claim of message %s lost to another session, retrying", rec.message_id
+                    )
+                    db.expire_all()
+                    continue
+            return MessageOut.model_validate(
+                db.scalar(
+                    select(Message)
+                    .where(Message.id == msg.id)
+                    .options(*_LOAD)
+                    .execution_options(
+                        populate_existing=True
+                    )  # после UPDATE строки в сессии устарели
+                )
+            )
+        log.warning("Session %s could not claim a message after retries", session_id)
+        return None
+
+
+def holds_claim(session_id: int, hold: timedelta = DEFAULT_HOLD) -> bool:
+    """Занята ли сессия: за ней закреплено письмо, на которое она ещё не ответила."""
+    now = utcnow()
+    with SyncSessionFactory() as db:
+        role = _live_session(db, session_id, now).agent_id
+        q = _waiting(role, session_id, now, hold).where(Recipient.session_id == session_id).limit(1)
+        return db.execute(q).first() is not None
+
+
+def pending(session_id: int, hold: timedelta = DEFAULT_HOLD) -> dict[int, int]:
+    """Сколько писем ждёт сессию по темам: {topic_id: количество}. Ничего не закрепляет."""
+    now = utcnow()
+    with SyncSessionFactory() as db:
+        role = _live_session(db, session_id, now).agent_id
+        rows = db.execute(_waiting(role, session_id, now, hold)).all()
+    counts: dict[int, int] = defaultdict(int)
+    for _, msg in rows:
+        counts[msg.topic_id] += 1
+    return dict(counts)
 
 
 # --- просмотр ---
 
 
-def fetch(
+def _filtered(
+    q,
     *,
-    limit: int | None = None,
     after_id: int | None = None,
     before_id: int | None = None,
     since: datetime | None = None,
     agent_id: str | None = None,
     topic_id: int | None = None,
-) -> list[MessageOut]:
-    """Лог для CLI и монитора, от старых к новым."""
-    q = select(Message).options(*_LOAD)
+):
+    """Общие условия выборки писем для журнала и подсчёта токенов."""
     if after_id is not None:
         q = q.where(Message.id > after_id)
     if before_id is not None:
@@ -134,32 +339,22 @@ def fetch(
                 Message.recipients.any(Recipient.agent_id == agent_id),
             )
         )
+    return q
+
+
+def fetch(*, limit: int | None = None, **filters) -> list[MessageOut]:
+    """Лог для CLI и монитора, от старых к новым. filters: см. _filtered."""
+    q = _filtered(select(Message).options(*_LOAD), **filters)
     with SyncSessionFactory() as db:
         rows = db.scalars(q.order_by(Message.id.desc()).limit(limit)).all()
         return [MessageOut.model_validate(m) for m in reversed(rows)]
 
 
-def as_tree(messages: list[MessageOut], newest_first: bool = False) -> list[tuple[int, MessageOut]]:
-    """Письма в порядке дерева ответов: (глубина, письмо). Ветки упорядочены по свежести."""
-    ids = {m.id for m in messages}
-    children = defaultdict(list)
-    roots = []
-    for m in sorted(messages, key=lambda m: m.id):
-        if m.reply_to in ids:
-            children[m.reply_to].append(m)
-        else:
-            roots.append(m)  # ответ на письмо вне выборки считаем началом ветки
-
-    # свежесть ветки = максимальный id в ней (ответ всегда новее родителя)
-    latest = {m.id: m.id for m in messages}
-    for m in sorted(messages, key=lambda m: m.id, reverse=True):
-        if m.reply_to in ids:
-            latest[m.reply_to] = max(latest[m.reply_to], latest[m.id])
-    roots.sort(key=lambda m: latest[m.id], reverse=newest_first)
-
-    result, stack = [], [(0, m) for m in reversed(roots)]
-    while stack:  # без рекурсии: длинный пинг-понг не упрётся в лимит Python
-        depth, m = stack.pop()
-        result.append((depth, m))
-        stack.extend((depth + 1, c) for c in reversed(children[m.id]))
-    return result
+def token_stats(**filters) -> tuple[int, int]:
+    """(сумма токенов, число писем) по тем же фильтрам, что и у журнала."""
+    q = _filtered(
+        select(func.coalesce(func.sum(Message.tokens), 0), func.count(Message.id)), **filters
+    )
+    with SyncSessionFactory() as db:
+        total, count = db.execute(q).one()
+        return int(total), int(count)

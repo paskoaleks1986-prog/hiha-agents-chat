@@ -1,11 +1,16 @@
 import argparse
+import logging
+import os
+import sys
 
 import uvicorn  # type: ignore
 
 from hiha_agent_chat import __version__
+from hiha_agent_chat.cli import chat as chat_cmds
 from hiha_agent_chat.cli import commands as basic
 from hiha_agent_chat.cli import registry as registry_cmds
 from hiha_agent_chat.config import get_settings
+from hiha_agent_chat.errors import StorageError, to_chat_error
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -14,6 +19,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="HiHaAgentChat local agent message broker",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument("--debug", action="store_true", help="Show logs and tracebacks on errors")
     sub = parser.add_subparsers(dest="command")
 
     server = sub.add_parser("server", help="Manage the HiHaAgentChat server")
@@ -37,6 +43,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     basic.register(sub)
     registry_cmds.register(sub)
+    mcp_cmd = sub.add_parser("mcp", help="Run the MCP server (stdio) for an agent runtime")
+    mcp_cmd.add_argument(
+        "--channel", action="store_true", help="Claude Code channel: also pushes new-mail events"
+    )
+    mcp_cmd.add_argument("--agent", help="Agent id (default: AGENT_NAME)")
+    chat_cmds.register(sub)
     return parser
 
 
@@ -46,13 +58,45 @@ def main() -> None:
     if rest and args.command != "log":
         parser.error(f"unrecognized arguments: {' '.join(rest)}")
 
+    log = logging.getLogger("hiha_agent_chat")
+    if args.debug:
+        logging.basicConfig(level=logging.DEBUG)
+    else:
+        log.addHandler(logging.NullHandler())  # без --debug логи Python в консоль не попадают
+
+    try:
+        _run(parser, args, rest)
+    except (SystemExit, KeyboardInterrupt):
+        raise
+    except Exception as exc:
+        if args.debug:
+            raise
+        # одна понятная строка вместо трейса; код 2 — проблема инфраструктуры, 1 — ошибка запроса
+        err = to_chat_error(exc)
+        print(f"Error: {err or exc}", file=sys.stderr)
+        raise SystemExit(2 if isinstance(err, StorageError) or err is None else 1) from None
+
+
+def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, rest: list[str]) -> None:
+    if args.command == "mcp":
+        if args.agent:
+            os.environ["AGENT_NAME"] = args.agent
+        if args.channel:
+            from hiha_agent_chat.transports.mcp.claude import channel
+
+            channel.run()
+        else:
+            from hiha_agent_chat.transports.mcp import server_mcp
+
+            server_mcp.run()
+        return
     if args.command == "server" and args.server_command == "start":
         settings = get_settings()
         host = args.host or settings.server.host
         port = args.port or settings.server.port
         uvicorn.run("hiha_agent_chat.main:app", host=host, port=port, reload=False)
         return
-    if basic.dispatch(args, rest) or registry_cmds.dispatch(args):
+    if basic.dispatch(args, rest) or registry_cmds.dispatch(args) or chat_cmds.dispatch(args):
         return
     if args.command == "db":
         if args.db_command is None:

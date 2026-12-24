@@ -1,0 +1,11 @@
+<table>
+{% for s in sessions %}
+<tr class="{{ s.status }}">
+  <td>#{{ s.id }}</td><td>{{ s.agent_id }}</td><td>{{ s.status }}</td>
+  <td>{{ (s.last_activity_at|local).strftime("%d.%m %H:%M:%S") }}</td>
+  <td>{% if s.status == "online" %}до {{ (s.lease_expires_at|local).strftime("%H:%M:%S") }}{% endif %}</td>
+</tr>
+{% else %}
+<tr><td>Сессий нет</td></tr>
+{% endfor %}
+</table>

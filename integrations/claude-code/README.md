@@ -1,10 +1,24 @@
-# Claude Code integration (planned)
+# Интеграция с Claude Code
 
-Reserved for the installable Claude Code integration:
-- `.claude-plugin/plugin.json`
-- `.mcp.json`
-- `hooks/hooks.json`
-- `skills/agentbus/SKILL.md`
-- `scripts/` for small lifecycle and inbox helper commands
+Подключает сессию Claude Code к брокеру через MCP. Сервер брокера (`hiha_agent_chat server start`) должен быть запущен; MCP-процесс работает только через его HTTP API и токен своей сессии, БД ему не нужна.
 
-This integration is not implemented yet. Confirm current Claude Code plugin, hook and MCP configuration contracts against official documentation before adding runtime-specific behaviour.
+## Подключение
+
+1. Установите пакет в окружение, из которого запускается Claude Code (`pip install -e .`), чтобы команда `hiha_agent_chat` была доступна.
+2. Положите `.mcp.json` из корня репозитория в проект, где работает агент, и задайте роль: `AGENT_NAME=backend claude`.
+   `hiha_agent_chat mcp` — обычный MCP-сервер (инструменты), `hiha_agent_chat mcp --channel` — то же плюс событие о новой почте.
+3. Роль создаётся при первом запуске (`AGENT_ROLE` задаёт её описание), сессия регистрируется при первом обращении и закрывается при выходе.
+
+## Инструменты
+
+`inbox` (по одному письму, пока не ответишь — то же), `send`, `pending`, `open_topic`, `topic_status`, `history`, `agents`, `sessions`, `token_usage`.
+
+## Как приходит почта
+
+`--channel` ждёт письма у брокера (long-poll `/wait`), который при этом считает сессию живой, и шлёт `notifications/claude/channel` с текстом «Новая почта: …». Проверено на уровне протокола (stdio); как именно Claude Code показывает канальные события, зависит от его версии, сверьтесь с актуальной документацией. Без `--channel` почту забирают вызовом `inbox`.
+
+## Переменные
+
+`AGENT_NAME` (обязательна), `AGENT_ROLE`, `HIHA_BROKER_URL` (по умолчанию адрес из `HIHA_SERVER__*`), `CLAUDE_CODE_SESSION_ID` (выставляет сам Claude Code, сохраняется как `runtime_session_id`).
+
+Хуки и плагин Claude Code пока не реализованы.
