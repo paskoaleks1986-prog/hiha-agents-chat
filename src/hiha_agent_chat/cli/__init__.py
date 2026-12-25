@@ -150,6 +150,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, rest: list[s
         settings = get_settings()
         host = args.host or settings.server.host
         port = args.port or settings.server.port
+        settings.server.host, settings.server.port = host, port  # приложение читает их из настроек
         # без предела остановка ждала бы открытые long-poll каналов (до 30 с на каждый)
         uvicorn.run(
             "hiha_agent_chat.main:app",

@@ -1,93 +1,109 @@
 <!doctype html>
+<html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>HiHaAgentChat monitor</title>
 <script src="https://cdn.jsdelivr.net/npm/htmx.org@2.0.11/dist/htmx.min.js"></script>
-<style>
-  /* страница не прокручивается: сверху панели, под ними окно журнала со своей прокруткой */
-  html, body { height: 100%; margin: 0 }
-  body { font-family: monospace; max-width: 900px; margin: auto; padding: 1em; box-sizing: border-box;
-         display: flex; flex-direction: column }
-  .panel { max-height: 22vh; overflow-y: auto; flex: none }
-  #log { flex: 1; min-height: 12em; overflow-y: auto; border-top: 1px solid #ccc; padding-top: 8px }
-  a.topic { cursor: pointer; text-decoration: underline dotted }
-  .older { display: block; margin: 8px auto 16px; font: inherit }
-  pre  { white-space: pre-wrap; margin: 4px 0 12px }
-  .msg { border-left: 3px solid #ccc; padding-left: 8px }
-  form { margin-bottom: 12px }
-  table { font-size: 0.9em; margin-bottom: 12px }
-  td { padding: 0 10px 0 0 }
-  tr.offline { color: #999 }
-  .sum { color: #555; margin: 0 0 8px }
-  .user { background: #d6006c; color: #fff; font-weight: bold; border-radius: 3px; padding: 0 5px; margin-left: 4px }
-  .msg.attended { border-left: 5px solid #d6006c; background: #fff0f7 }
-  tr.attended td { background: #fff0f7 }
-  .msg.summary { border-left: 5px solid #1b7f3b; background: #eefaf1 }
-  .total { background: #1b7f3b; color: #fff; font-weight: bold; border-radius: 3px; padding: 0 5px; margin-left: 4px }
-  .wait, .noanswer, .listen, .pulse { border: 1px solid; border-radius: 3px; padding: 0 4px; margin-left: 4px; font-size: 0.85em }
-  .total, .user { margin-right: 4px }
-  .wait { color: #9a5b00; background: #fff6e0 }
-  .noanswer { color: #b00020; background: #ffe9ec; font-weight: bold }
-  .listen { color: #666; border-style: dashed }
-  .pulse { color: #1565c0; background: #e8f1fc }
-  tr.online .state { color: #1b7f3b; font-weight: bold }
-</style>
+{% include "_style.html" %}
+<body class="monitor{{ " archive" if archive }}">
 
-<form method="get" action="/">
-  <label>database:
-    <select name="archive" onchange="this.form.submit()">
+<div class="filters">
+  <form method="get" action="/">
+    <select name="archive" aria-label="Database" onchange="this.form.submit()">
       <option value="">live</option>
       {% for a in archives %}<option value="{{ a.name }}" {{ "selected" if a.name == archive }}>archive {{ a.name }}</option>{% endfor %}
     </select>
-  </label>
-</form>
-<form id="filters" hx-get="/log" hx-target="#live" onchange="resetLog()"
-      hx-trigger="load, change{% if not archive %}, every 2s [!document.getElementById('pause').checked]{% endif %}">
-  <input type="hidden" name="archive" value="{{ archive }}">
-  <input type="hidden" name="anchor" id="anchor" value="">
-  <select name="topic" id="topic">
-    <option value="">all topics</option>
-    {% for t in topics %}<option value="{{ t.id }}">{{ "[USER] " if t.attended }}{{ "! " if t.priority == "super" }}{{ t.title }} ({{ t.status }})</option>{% endfor %}
-  </select>
-  <select name="agent">
-    <option value="">all agents</option>
-    {% for a in agents %}<option>{{ a.id }}</option>{% endfor %}
-  </select>
-  <select name="days">
-    <option value="">all time</option>
-    <option value="1">last day</option>
-    <option value="7">last week</option>
-  </select>
-  <label><input type="checkbox" id="pause"> pause</label>
-  <a href="/logout">sign out</a>
-</form>
+  </form>
+  <form id="filters" hx-get="/log" hx-target="#live" onchange="resetLog()"
+        hx-trigger="load, change{% if not archive %}, every 2s [!document.getElementById('pause').checked]{% endif %}">
+    <input type="hidden" name="archive" value="{{ archive }}">
+    <input type="hidden" name="anchor" id="anchor" value="">
+    <select name="topic" id="topic" aria-label="Topic">
+      <option value="">all topics</option>
+      {% for t in topics %}<option value="{{ t.id }}">{{ "[USER] " if t.attended }}{{ "! " if t.priority == "super" }}{{ t.title }} ({{ t.status }})</option>{% endfor %}
+    </select>
+    <select name="agent" aria-label="Agent">
+      <option value="">all agents</option>
+      {% for a in agents %}<option>{{ a.id }}</option>{% endfor %}
+    </select>
+    <select name="days" aria-label="Period">
+      <option value="">all time</option>
+      <option value="1">last day</option>
+      <option value="7">last week</option>
+    </select>
+  </form>
+  {# пауза вне формы: её переключение не сбрасывает журнал #}
+  {% if not archive %}<label><input type="checkbox" id="pause"> pause</label>{% endif %}
+  <a class="exit" href="/logout">sign out</a>
+</div>
+
 {% if not archive %}
-<div class="panel" hx-get="/sessions" hx-trigger="load, every 5s"></div>
-<div class="panel" hx-get="/topics" hx-trigger="load, every 5s"></div>
+<aside class="side">
+  <div class="panel" id="sessions" hx-get="/sessions" hx-trigger="load, every 5s"></div>
+  <div class="panel" id="topics" hx-get="/topics" hx-trigger="load, every 5s"></div>
+</aside>
 {% endif %}
-<div id="log">
+
+<main id="log">
   <div id="live"></div>
   <div id="older"></div>
-</div>
+</main>
+
+<footer class="bar">
+  {% if archive %}<span class="mode archive">archive {{ archive }}</span>
+  {% else %}<span class="mode">live</span><span class="mode paused">paused</span>
+  <span id="stat-online"></span>{% endif %}
+  <span id="stat-log"></span>
+  <span id="stat-total"></span>
+  {% if not archive %}<span id="stat-fill"></span>{% endif %}
+</footer>
+
 <script>
+  const topicSelect = document.getElementById('topic');
+  // опрос раз в 2 с: ответ прежний — журнал не трогаем (не сбивается выделение текста),
+  // пришло новое — читаемое место остаётся на экране
+  const logBox = document.getElementById('log'), live = document.getElementById('live');
+  let lastLog = '', heightBefore = 0;
+  document.addEventListener('htmx:beforeSwap', e => {
+    if (e.detail.target !== live) return;
+    if (e.detail.xhr.responseText === lastLog) { e.detail.shouldSwap = false; return }
+    lastLog = e.detail.xhr.responseText;
+    heightBefore = live.offsetHeight;
+  });
+  document.addEventListener('htmx:afterSwap', e => {
+    if (e.detail.target !== live) return;
+    if (logBox.scrollTop > 0) logBox.scrollTop += live.offsetHeight - heightBefore;
+    heightBefore = live.offsetHeight;  // htmx шлёт событие несколько раз за одну вставку
+  });
   // фильтр сменился: журнал начинается заново (новый якорь, история убирается)
   function resetLog() {
+    lastLog = '';
     document.getElementById('anchor').value = '';
     document.getElementById('older').innerHTML = '';
     document.getElementById('log').scrollTop = 0;
+    markTopic();
+  }
+  // выбранная тема подсвечена в списке слева
+  function markTopic() {
+    document.querySelectorAll('#topics .topic').forEach(b => b.classList.toggle('active', b.dataset.topic === topicSelect.value));
   }
   // щелчок по названию темы — показать только её. Тема могла появиться после открытия страницы
   document.addEventListener('click', e => {
-    const link = e.target.closest('a.topic');
+    const link = e.target.closest('.topic');
     if (!link) return;
-    const select = document.getElementById('topic');
-    if (![...select.options].some(o => o.value === link.dataset.topic))
-      select.add(new Option(link.textContent.trim(), link.dataset.topic));
-    select.value = link.dataset.topic;
-    select.dispatchEvent(new Event('change', { bubbles: true }));
+    if (![...topicSelect.options].some(o => o.value === link.dataset.topic))
+      topicSelect.add(new Option(link.textContent.trim(), link.dataset.topic));
+    topicSelect.value = link.dataset.topic;
+    topicSelect.dispatchEvent(new Event('change', { bubbles: true }));
   });
-  // список тем обновляется раз в 5 с: запоминаем, был ли он раскрыт
-  let topicsOpen = false;
-  document.addEventListener('toggle', e => { if (e.target.tagName === 'DETAILS') topicsOpen = e.target.open }, true);
-  document.addEventListener('htmx:afterSwap', e => { const d = e.target.querySelector('details'); if (d) d.open = topicsOpen });
+  // списки обновляются раз в 5 с: помним, какие раскрыты. На телефоне сначала свёрнуты
+  const wide = matchMedia('(min-width: 801px)').matches;
+  const opened = { 'd-sessions': wide, 'd-topics': wide };
+  document.addEventListener('toggle', e => { if (e.target.id in opened) opened[e.target.id] = e.target.open }, true);
+  document.addEventListener('htmx:afterSwap', e => {
+    e.target.querySelectorAll('details').forEach(d => { d.open = opened[d.id] });
+    markTopic();
+  });
 </script>
+</body>
+</html>

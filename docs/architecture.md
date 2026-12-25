@@ -24,6 +24,9 @@ HTTP /api/v1 · CLI · монитор          транспорты, перев�
 ```text
 main.py            FastAPI: lifespan (init_db), монитор, /api/v1, обработчики ошибок, /health
 monitor.py         веб-монитор: вход (с ограничением попыток), панель сессий, дерево писем; templates/.
+                   Шаблоны: _style.html (все стили и цвета), monitor.html (каркас и скрипт), _rows.html
+                   (строка темы и карточка письма), log*.html, sessions.html, topics.html, login.html.
+                   Цвет роли — по порядку её регистрации (monitor._colors), восемь цветов по кругу.
                    Журнал — окно с прокруткой и страницами по id письма: живая часть (новее якоря)
                    перечитывается, история (`/log?before=`) подгружается по мере прокрутки
 cli/               __init__ (парсер, main, server, db), commands (log, user),

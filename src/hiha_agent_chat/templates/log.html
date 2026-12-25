@@ -1,6 +1,9 @@
-<p class="sum">Filtered: {{ shown.messages }} messages, ≈{{ shown.total_tokens }} tokens · total: {{ total.messages }} messages, ≈{{ total.total_tokens }} tokens</p>
+{# журнал #}
 {% include "_rows.html" %}
 {% if not rows %}<p>No messages</p>{% endif %}
+{# счётчики уходят в строку состояния внизу страницы #}
+<span id="stat-log" hx-swap-oob="true">filtered: <b>{{ shown.messages }}</b> messages, ≈{{ shown.total_tokens }} tokens</span>
+<span id="stat-total" hx-swap-oob="true">total: {{ total.messages }} messages, ≈{{ total.total_tokens }} tokens</span>
 {% if first %}
 {# первый показ: якорь страницы — в форму фильтров, ссылка на историю — под живую часть #}
 <input type="hidden" name="anchor" id="anchor" value="{{ anchor }}" hx-swap-oob="true">

@@ -57,7 +57,13 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app.add_middleware(SessionMiddleware, secret_key=get_settings().secret_key.get_secret_value())
+# имя cookie с портом: браузер делит cookie по адресу без порта, и два брокера на одной машине
+# (рабочий и стенд) иначе выбивали бы друг у друга вход в монитор
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=get_settings().secret_key.get_secret_value(),
+    session_cookie=f"hiha_session_{get_settings().server.port}",
+)
 app.include_router(monitor.router)
 app.include_router(registry.router)
 app.include_router(messages.router)

@@ -21,6 +21,7 @@ router = APIRouter()
 # Счётчик в памяти процесса: после перезапуска сервера он обнуляется.
 MAX_FAILS = 5
 LOCK_SECONDS = 300
+AGENT_COLORS = 8  # цветов агентов в шаблоне _style.html
 LOG_PAGE = 50  # писем на странице журнала
 LOG_LIVE = 500  # предел живой части: письма новее якоря, если монитор открыт очень долго
 _failures: dict[str, list[float]] = {}  # адрес -> моменты неудач (monotonic)
@@ -46,6 +47,12 @@ def _number(name: str, value: str, limit: int = MAX_ID) -> int | None:
     if not (value.isascii() and value.isdigit() and len(value) <= 19) or int(value) > limit:
         raise Invalid(f"Filter {name!r} must be a number up to {limit}")
     return int(value)
+
+
+def _colors() -> dict[str, int]:
+    """Номер цвета роли: по порядку регистрации, поэтому первые восемь ролей всегда разные и цвет
+    роли не меняется, когда появляются новые. Сессии одной роли одного цвета."""
+    return {agent: n % AGENT_COLORS for n, agent in enumerate(registry.agent_order())}
 
 
 def require_user(request: Request) -> None:
@@ -109,7 +116,7 @@ def open_topics(request: Request):
     rows = [t for t in message.topic_views() if t.status not in ("resolved", "closed")]
     rows.sort(key=lambda t: not t.attended)  # темы пользователя сверху, порядок внутри прежний
     return templates.TemplateResponse(
-        request, "topics.html", {"topics": rows, "fill": archives.status()}
+        request, "topics.html", {"topics": rows, "fill": archives.status(), "colors": _colors()}
     )
 
 
@@ -127,7 +134,9 @@ def close_topic(request: Request, topic_id: int):
 def sessions(request: Request):
     """Фрагмент со списком сессий: живые сверху, затем недавние закрытые."""
     rows = registry.top_sessions()
-    return templates.TemplateResponse(request, "sessions.html", {"sessions": rows})
+    return templates.TemplateResponse(
+        request, "sessions.html", {"sessions": rows, "colors": _colors()}
+    )
 
 
 def _older_link(before_id: int, **query: str) -> str:
@@ -159,7 +168,7 @@ def log(
         "agent_id": agent or None,
         "since": utcnow() - timedelta(days=n) if (n := _number("days", days, 3650)) else None,
     }
-    context = {"topics": {t.id: t for t in message.topic_views(source)}}
+    context = {"topics": {t.id: t for t in message.topic_views(source)}, "colors": _colors()}
     if before_id := _number("before", before):
         page = message.history_views(LOG_PAGE, source, before_id=before_id, **filters)
         more = _older_link(page[0].id, **query) if len(page) == LOG_PAGE else None

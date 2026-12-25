@@ -5,6 +5,7 @@ from datetime import timedelta
 from fastapi.testclient import TestClient
 
 from hiha_agent_chat.clock import utcnow
+from hiha_agent_chat.config import get_settings
 from hiha_agent_chat.core import message
 from hiha_agent_chat.main import app
 from hiha_agent_chat.models import TopicStatus
@@ -83,7 +84,12 @@ def test_monitor_login(db) -> None:
 
     assert c.get("/").headers["location"] == "/login"  # без входа не пускает
     assert c.post("/login", data={"username": "neo", "password": "bad"}).status_code == 401
-    assert c.post("/login", data={"username": "neo", "password": "matrix"}).status_code == 303
+    entered = c.post("/login", data={"username": "neo", "password": "matrix"})
+    assert entered.status_code == 303
+    port = (
+        get_settings().server.port
+    )  # у каждого порта своя cookie: два брокера не мешают друг другу
+    assert f"hiha_session_{port}=" in entered.headers["set-cookie"]
 
     assert "Тема" in c.get("/").text
     log = c.get("/log").text
@@ -123,33 +129,62 @@ def test_monitor_log_is_paged_by_message_id(db) -> None:
     c.post("/login", data={"username": "neo", "password": "matrix"})
 
     def shown(html: str) -> list[int]:
-        return [int(n) for n in re.findall(r"<b>#(\d+) alice@", html)]
+        return [int(n) for n in re.findall(r"<span>#(\d+)</span>", html)]  # подпись под письмом
 
     query = {"topic": str(topic)}
     first = c.get("/log", params=query).text
     assert shown(first) == ids[-1:-51:-1]  # 50 самых новых, свежие сверху
     anchor = re.search(r'id="anchor" value="(\d+)"', first).group(1)
-    assert int(anchor) == ids[-51] and "Filtered: 120 messages" in first
-    older = html.unescape(re.search(r'class="older" hx-get="([^"]+)"', first).group(1))
+    assert int(anchor) == ids[-51] and "filtered: <b>120</b> messages" in first
+    older = html.unescape(re.search(r'class="btn older" hx-get="([^"]+)"', first).group(1))
     assert f"topic={topic}" in older  # фильтр уходит в ссылку на историю
 
     new = chat.send(alice, ["bob"], "новое", topic_id=topic)
     live = c.get("/log", params={**query, "anchor": anchor}).text
     assert shown(live) == [new, *ids[-1:-51:-1]]  # живая часть выросла, а не сдвинулась
-    assert 'id="anchor"' not in live and 'class="older"' not in live  # якорь и история на месте
+    assert 'id="anchor"' not in live and 'class="btn older"' not in live  # якорь и история на месте
 
     seen = shown(live)
     while older:
         page = c.get(older).text
         seen += shown(page)
-        link = re.search(r'class="older" hx-get="([^"]+)"', page)
+        link = re.search(r'class="btn older" hx-get="([^"]+)"', page)
         older = html.unescape(link.group(1)) if link else None
     assert seen == [new, *reversed(ids)]  # вся тема: без пропусков, повторов и чужой темы
 
     assert (
-        'class="older"' not in c.get("/log", params={"topic": str(other)}).text
+        'class="btn older"' not in c.get("/log", params={"topic": str(other)}).text
     )  # всё на странице
     assert c.get("/log", params={"anchor": "0"}).status_code == 200
     for bad in ({"anchor": "x"}, {"before": "x"}, {"before": "9" * 30}):
         assert c.get("/log", params=bad).status_code == 422
     assert f'data-topic="{topic}"' in first and f'data-topic="{topic}"' in c.get("/topics").text
+
+
+def test_monitor_shows_the_topic_once_and_colors_roles_by_registration(db) -> None:
+    """Тема — разделитель над письмами, а не подпись каждого; цвет роли постоянный."""
+    for role in ("zoe", "аналитик", "bob"):  # не по алфавиту и не только латиница
+        _session(role)
+    zoe = 1
+    first, second = chat.create_topic("Первая", "zoe"), chat.create_topic("Вторая", "zoe")
+    chat.send(zoe, ["bob"], "раз", topic_id=first)
+    chat.send(zoe, ["аналитик"], "два", topic_id=first)
+    chat.send(zoe, ["bob"], "три", topic_id=second)
+    user.add_user("neo", "matrix")
+    c = TestClient(app, follow_redirects=False)
+    c.post("/login", data={"username": "neo", "password": "matrix"})
+
+    log = c.get("/log").text
+    assert log.count('class="topic-line"') == 2  # три письма, две темы
+    assert log.index("Вторая") < log.index("три") < log.index("Первая") < log.index("два")
+    assert log.count('class="msg" data-c="0"') == 3  # отправитель zoe зарегистрирован первым
+    colors = dict(re.findall(r'class="to" data-c="(\d)">\s*<span class="agent">(\w+)', log))
+    assert colors == {"1": "аналитик", "2": "bob"}
+    sessions = c.get("/sessions").text
+    assert 'data-c="2">bob@3' in sessions
+    _session("новая")  # новая роль чужие цвета не сдвигает
+    sessions = c.get("/sessions").text
+    assert 'data-c="2">bob@3' in sessions and 'data-c="3">новая@4' in sessions
+    for n in range(8):  # девятая роль берёт цвет по кругу
+        _session(f"r{n}")
+    assert 'data-c="3">r7@12' in c.get("/sessions").text

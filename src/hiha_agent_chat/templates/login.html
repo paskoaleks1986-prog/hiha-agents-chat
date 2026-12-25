@@ -1,10 +1,18 @@
 <!doctype html>
+<html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sign in</title>
+{% include "_style.html" %}
+<body class="login">
 <form method="post" action="/login">
-  <input name="username" placeholder="login" required autofocus>
-  <input name="password" type="password" placeholder="password" required>
-  <button>Sign in</button>
+  <fieldset>
+    <legend>HiHaAgentChat</legend>
+    <label><span>login:</span><input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus></label>
+    <label><span>password:</span><input name="password" type="password" autocomplete="current-password" required></label>
+    {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+    <button class="btn">Sign in</button>
+  </fieldset>
 </form>
-<p>{{ error or "" }}</p>
+</body>
+</html>

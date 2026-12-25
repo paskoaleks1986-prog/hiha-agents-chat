@@ -47,6 +47,11 @@ def list_agents() -> list[AgentRead]:
     return repo.list_agents()
 
 
+def agent_order() -> list[str]:
+    """Агенты в порядке регистрации (для постоянного цвета роли в мониторе)."""
+    return repo.agent_order()
+
+
 def _hash(token: str) -> str:
     # токен случайный и длинный, поэтому достаточно быстрого хеша без соли
     return hashlib.sha256(token.encode()).hexdigest()

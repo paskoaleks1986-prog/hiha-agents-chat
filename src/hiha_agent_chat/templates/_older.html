@@ -1,1 +1,2 @@
-{% if older %}<button class="older" hx-get="{{ older }}" hx-trigger="intersect once, click" hx-swap="outerHTML">older messages…</button>{% endif %}
+{# подгрузка истории #}
+{% if older %}<button type="button" class="btn older" hx-get="{{ older }}" hx-trigger="intersect once, click" hx-swap="outerHTML">older messages…</button>{% endif %}
