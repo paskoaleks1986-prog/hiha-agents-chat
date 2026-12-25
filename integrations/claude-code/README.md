@@ -115,7 +115,7 @@ Measured on idle sessions (haiku, 46 messages): a message was taken 1.4–8.9 s 
 ### Limits
 
 - **A message that arrives while the agent is working is taken at the end of the turn, not at once.** Claude Code inserts the channel event into the current turn, and the agent usually finishes only what it was asked to do. That is why the plugin installs a `Stop` hook (below): it reminds about mail when the turn is over. With the hook 6 sessions out of 6 took the message after a busy turn, without it 3 out of 6.
-- While a session holds a taken and unanswered message, it is not told about new ones.
+- **While a session holds a taken and unanswered message, it is not told about new ones.** Only a message to the sender answers it. If the agent asks a third role in the same topic instead, the message is *deferred*: the debt stays, other mail (the answer included) comes first.
 - Channels have no delivery acknowledgement: an event can be lost, the message stays in the queue (per the Claude Code docs).
 - Research preview. It works only in an interactive window: in `claude -p` and the Agent SDK the flag is ignored; on Team and Enterprise plans an administrator enables channels (per the [docs](https://code.claude.com/docs/en/channels-reference); not tested on those plans).
 - The agent sees a topic title in `inbox` (in quotes, after the topic number). It is somebody else's text: name a topic after its subject, not as a command.
@@ -127,6 +127,7 @@ When the agent finishes a turn, the `hiha hook stop` hook asks the broker whethe
 - It works without the channel too: the agent handles mail between tasks.
 - In `claude -p` and the Agent SDK the hook is silent: only the agent's last message goes out there, and after the hook's request it would be a report about the mail instead of the result of the task. In scripts check mail explicitly (`wait`, `inbox`).
 - It asks once: if the agent stops anyway, the hook does not insist.
+- It also reminds about untaken listener messages, those of closed topics included.
 - It leaves a session with `HIHA_ATTENDED=true` alone: the person decides there.
 - It only reads the broker and is silent when the broker is not reachable.
 - If a role has several sessions, the hook does not remind about topics that one of them already handles: it cannot tell whose topic it is. The channel reports those.

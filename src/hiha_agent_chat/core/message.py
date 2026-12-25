@@ -215,6 +215,7 @@ def agent_context(agent_id: str) -> AgentContext:
         online_sessions=len(registry.list_online_sessions(agent_id)),
         topics_total=total,
         topics=topics,
+        fyi=chat.unread_fyi(agent_id),
     )
 
 

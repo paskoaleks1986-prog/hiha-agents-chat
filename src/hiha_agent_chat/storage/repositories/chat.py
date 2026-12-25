@@ -1,6 +1,6 @@
 from collections import defaultdict
 from collections.abc import Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy import and_, case, func, or_, select, update
 from sqlalchemy.orm import aliased, selectinload
@@ -447,6 +447,52 @@ def add_recipient(
         db.add(Recipient(message_id=message_id, agent_id=role, need_answer=not listener))
 
 
+def _wrote_after_claim(*extra):
+    """Держатель писал в тему письма после того, как взял его. Коррелируется с Recipient и Message."""
+    mine = aliased(Message)
+    conditions = [
+        mine.topic_id == Message.topic_id,
+        mine.sender_session_id == Recipient.session_id,
+        mine.created_at >= Recipient.read_at,
+    ]
+    conditions += [extra_condition(mine) for extra_condition in extra]
+    return select(mine.id).where(*conditions).correlate(Recipient, Message).exists()
+
+
+def _answered():
+    """Отвечено ли взятое письмо.
+
+    Просьбу закрывает только письмо тому, кто просил: ответ на неё (`reply_to`) или письмо его роли
+    в той же теме. Вопрос третьему её не закрывает. Ответ на моё же письмо ничего от меня не
+    требует: он закрыт, как только взят. Иначе сессия, прочитав ответ и не найдя, что написать,
+    до часа не получала бы новую почту.
+    """
+    to_asker = aliased(Recipient)
+    parent = aliased(Message)
+
+    def reaches_asker(mine):
+        return or_(
+            mine.reply_to == Message.id,
+            select(to_asker.message_id)
+            .where(to_asker.message_id == mine.id, to_asker.agent_id == Message.sender_id)
+            .correlate(mine, Message)
+            .exists(),
+        )
+
+    reply_to_me = (
+        select(parent.id)
+        .where(parent.id == Message.reply_to, parent.sender_id == Recipient.agent_id)
+        .correlate(Recipient, Message)
+        .exists()
+    )
+    return or_(_wrote_after_claim(reaches_asker), and_(Recipient.read_at.is_not(None), reply_to_me))
+
+
+def _deferred():
+    """Взято, в тему после этого писали, но не спросившему: долг остаётся, но сессию не занимает."""
+    return and_(Recipient.read_at.is_not(None), _wrote_after_claim(), ~_answered())
+
+
 def _waiting(
     role: str, me: int, now: datetime, hold: timedelta, limit: int = 0, taken: Sequence[int] = ()
 ):
@@ -464,21 +510,11 @@ def _waiting(
     Тема, набравшая `limit` писем (0 — без лимита), раздаётся только открывшей её роли: ей
     подводить итог, и пришедшие ответы она должна увидеть. Остальные писать уже не могут, поэтому
     цикл обрывается и никто не остаётся с письмом, на которое нельзя ответить.
-    и во всех случаях владелец ещё не ответил в этой теме после того, как взял письмо.
-    Тема должна быть активной. `taken` — темы, где места роли заняты (см. _taken): их письма мне не
+    и во всех случаях письмо ещё не отвечено (см. _answered).
+    Тема должна быть активной; письма слушателям доходят и из закрытой. `taken` — темы, где места роли заняты (см. _taken): их письма мне не
     идут, кроме слушательских и тех, что держатель не обработал за `hold`.
     """
     owner = aliased(AgentSession)
-    reply = aliased(Message)
-    answered = (
-        select(reply.id)
-        .where(
-            reply.topic_id == Message.topic_id,
-            reply.sender_session_id == Recipient.session_id,
-            reply.created_at >= Recipient.read_at,  # ответ после того, как письмо взято
-        )
-        .exists()
-    )
     # без IS NOT NULL сравнение с NULL дало бы NULL, и ~held_too_long отбросил бы письмо
     held_too_long = and_(Recipient.read_at.is_not(None), Recipient.read_at <= now - hold)
     abandoned = and_(
@@ -500,8 +536,16 @@ def _waiting(
                     or_(Recipient.session_id.is_(None), abandoned),
                 ),
             ),
-            Topic.status.in_(TOPIC_ACTIVE_STATUSES),
-            ~answered,
+            # слушательское письмо доходит и после закрытия темы; итог темы не рассылается
+            or_(
+                Topic.status.in_(TOPIC_ACTIVE_STATUSES),
+                and_(
+                    ~Recipient.need_answer,
+                    Topic.status.in_(TOPIC_FINAL_STATUSES),
+                    Message.id != func.coalesce(Topic.closing_message_id, 0),
+                ),
+            ),
+            ~_answered(),
             # слушатель получил письмо — с ним всё: не держит его и не отдаёт другим
             or_(Recipient.need_answer, Recipient.read_at.is_(None)),
         )
@@ -542,7 +586,13 @@ def inbox(
         taken = _taken(db, role, session_id, now, per_role)
         mine = Recipient.session_id == session_id
         # начатое, затем назначенное мне, затем остальные; внутри группы super раньше, потом FIFO
-        mine_first = case((and_(mine, Recipient.read_at.is_not(None)), 0), (mine, 1), else_=2)
+        # отложенное (спросил третьего) идёт последним: иначе ответ на этот вопрос не получить
+        mine_first = case(
+            (and_(mine, _deferred()), 3),
+            (and_(mine, Recipient.read_at.is_not(None)), 0),
+            (mine, 1),
+            else_=2,
+        )
         urgent_first = case((Topic.priority == TopicPriority.SUPER, 0), else_=1)
         q = (
             _waiting(role, session_id, now, hold, limit, taken)
@@ -603,7 +653,11 @@ def holds_claim(
         taken = _taken(db, role, session_id, now, per_role)
         q = (
             _waiting(role, session_id, now, hold, limit, taken)
-            .where(Recipient.session_id == session_id, Recipient.read_at.is_not(None))
+            .where(
+                Recipient.session_id == session_id,
+                Recipient.read_at.is_not(None),
+                ~_deferred(),
+            )
             .limit(1)
         )
         return db.execute(q).first() is not None
@@ -620,7 +674,7 @@ def pending(
 def queue_state(
     session_id: int, hold: timedelta = DEFAULT_HOLD, limit: int = 0, per_role: int = 0
 ) -> dict[int, tuple[int, int]]:
-    """Очередь сессии по темам: {topic_id: (писем ждёт, id самого нового из них)}.
+    """Очередь сессии по темам: {topic_id: (писем ждёт, id самого нового из них)}. Без отложенных.
 
     Одного счётчика мало, чтобы отличить новое письмо от прежнего: «одно ждёт» бывает до и
     после ответа. Ничего не закрепляет.
@@ -629,7 +683,12 @@ def queue_state(
     with SyncSessionFactory() as db:
         role = _live_session(db, session_id, now).agent_id
         taken = _taken(db, role, session_id, now, per_role)
-        rows = db.execute(_waiting(role, session_id, now, hold, limit, taken)).all()
+        # своё отложенное письмо новостью не считаем: сессия о нём знает, а inbox вернёт его, когда
+        # другой почты не будет. Иначе wait сообщал бы «ждёт 1» о письме, на которое пока не ответить
+        q = _waiting(role, session_id, now, hold, limit, taken).where(
+            or_(Recipient.session_id.is_(None), Recipient.session_id != session_id, ~_deferred())
+        )
+        rows = db.execute(q).all()
     queue: dict[int, tuple[int, int]] = {}
     for _, msg in rows:
         count, newest = queue.get(msg.topic_id, (0, 0))
@@ -653,6 +712,26 @@ def full_topics(topic_ids: Sequence[int], limit: int) -> set[int]:
                 )
             )
     return full
+
+
+def unread_fyi(role: str) -> list[dict]:
+    """Невзятые письма роли «к сведению» по темам, закрытые темы тоже. Только читает."""
+    q = (
+        select(Message.topic_id, func.count(Message.id))
+        .join(Recipient, Recipient.message_id == Message.id)
+        .join(Topic, Topic.id == Message.topic_id)
+        .where(
+            Recipient.agent_id == role,
+            ~Recipient.need_answer,
+            Recipient.read_at.is_(None),
+            Topic.status.in_([*TOPIC_ACTIVE_STATUSES, *TOPIC_FINAL_STATUSES]),
+            Message.id != func.coalesce(Topic.closing_message_id, 0),
+        )
+        .group_by(Message.topic_id)
+        .order_by(Message.topic_id)
+    )
+    with SyncSessionFactory() as db:
+        return [{"topic_id": t, "count": n} for t, n in db.execute(q)]
 
 
 def role_topics(role: str, limit: int) -> tuple[int, list[dict]]:
@@ -784,25 +863,28 @@ def fetch_views(
                 )
             )
     topic_ids = sorted({m.topic_id for m in messages})
-    spoke: dict[tuple[int, int], datetime] = {}  # (тема, сессия) -> когда писала последний раз
+    done: set[tuple[int, str]] = set()  # (письмо, роль): взято и отвечено
     topic_state: dict[int, tuple[str, int | None, str]] = {}
     reply_ids = sorted({m.reply_to for m in messages if m.reply_to})
     asked: dict[int, str] = {}  # письмо, на которое отвечают -> чьё оно
     with sessions() as db:
         for start in range(0, len(topic_ids), 500):
             chunk = topic_ids[start : start + 500]
-            for tid, sid, last in db.execute(
-                select(Message.topic_id, Message.sender_session_id, func.max(Message.created_at))
-                .where(Message.topic_id.in_(chunk))
-                .group_by(Message.topic_id, Message.sender_session_id)
-            ):
-                spoke[tid, sid] = last.replace(tzinfo=UTC)
             for tid, status, closing, opener in db.execute(
                 select(Topic.id, Topic.status, Topic.closing_message_id, Topic.opened_by).where(
                     Topic.id.in_(chunk)
                 )
             ):
                 topic_state[tid] = (status, closing, opener)
+        message_ids = [m.id for m in messages]
+        for start in range(0, len(message_ids), 500):
+            done.update(
+                db.execute(
+                    select(Recipient.message_id, Recipient.agent_id)
+                    .join(Message, Message.id == Recipient.message_id)
+                    .where(Message.id.in_(message_ids[start : start + 500]), _answered())
+                ).all()
+            )
         for start in range(0, len(reply_ids), 500):
             chunk = reply_ids[start : start + 500]
             rows = db.execute(select(Message.id, Message.sender_id).where(Message.id.in_(chunk)))
@@ -815,12 +897,7 @@ def fetch_views(
         return frozenset(
             r.agent_id
             for r in m.recipients
-            if r.need_answer
-            and r.agent_id != answered_to
-            and (
-                r.read_at is None
-                or spoke.get((m.topic_id, r.session_id), r.read_at - timedelta(1)) < r.read_at
-            )
+            if r.need_answer and r.agent_id != answered_to and (m.id, r.agent_id) not in done
         )
 
     return [

@@ -47,7 +47,7 @@ def test_message_only_for_listeners(db) -> None:
         message.send(lead, ["dba"], "x", topic_id=topic, listeners=["nobody"])
 
 
-def test_summary_closes_everything_without_notifying(db, monkeypatch) -> None:
+def test_summary_drops_questions_but_keeps_fyi(db, monkeypatch) -> None:
     lead, dba, sec, topic = _team()
     message.send(lead, ["dba"], "вопрос", topic_id=topic, listeners=["security"])
     message.inbox(dba)  # держит неотвеченное
@@ -55,9 +55,11 @@ def test_summary_closes_everything_without_notifying(db, monkeypatch) -> None:
     monkeypatch.setattr(message.notify, "notify_new_mail", lambda *a: noisy.append(a))
     total = message.resolve_topic(lead, topic, "делаем A")
     assert noisy == []
-    for session in (dba, sec):
-        assert message.inbox(session) is None and message.pending(session) == {}
-        assert message.wait_ready(session) is None
+    # вопрос снят; письмо «к сведению» слушатель всё равно получает, итог темы — нет
+    assert message.inbox(dba) is None and message.pending(dba) == {}
+    assert message.wait_ready(dba) is None
+    assert message.inbox(sec).text_msg == "вопрос"
+    assert message.inbox(sec) is None and message.pending(sec) == {}
     found = message.get_topic(topic)
     assert found.status == "resolved" and found.closing_message_id == total
     summary = message.history_views(topic_id=topic)[-1]

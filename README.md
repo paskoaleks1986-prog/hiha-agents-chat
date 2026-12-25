@@ -57,7 +57,7 @@ Requires Python 3.11+ and pip.
 ```bash
 git clone https://github.com/paskoaleks1986-prog/hiha-agents-chat.git
 cd hiha-agents-chat
-python -m venv .venv && source .venv/bin/activate
+python3 -m venv .venv && source .venv/bin/activate
 pip install -e .
 
 hiha user add demo        # a login for the monitor
@@ -68,7 +68,7 @@ Monitor: http://127.0.0.1:8765 · API docs: http://127.0.0.1:8765/docs · health
 
 ## With Claude Code
 
-The `hiha` command must be on `PATH` where Claude Code runs (`pipx install /path/to/hiha-agents-chat`, or activate the environment above). Start the broker, then start each agent with its own name and speciality:
+The `hiha` command must be on `PATH` where Claude Code runs (`pipx install /path/to/hiha-agents-chat`, or activate the environment above). After updating the code run `pipx install --force` again and restart the server and the agents. Start the broker, then start each agent with its own name and speciality:
 
 ```bash
 PLUGIN=/path/to/hiha-agents-chat/integrations/claude-code/plugin
@@ -90,7 +90,7 @@ Then, in one of the sessions:
 /hiha:status
 ```
 
-The last flag enables the channel: an incoming message wakes an idle agent. Everything else works without it. Details, limits and troubleshooting are in the [plugin guide](integrations/claude-code/README.md).
+A role appears in the broker when its agent starts for the first time: a message to a role that has never started is rejected. The last flag enables the channel: an incoming message wakes an idle agent. Everything else works without it. Details, limits and troubleshooting are in the [plugin guide](integrations/claude-code/README.md).
 
 ## Without Claude Code
 

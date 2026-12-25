@@ -26,10 +26,13 @@ def instructions(name: str | None, role: str | None) -> str:
         "topics. This is a working consilium, not a chat: write only what moves the topic to a "
         "decision; do not send thanks, acknowledgements or retellings of what others said. "
         "inbox gives one message at a time and repeats it until you answer (send with reply_to). "
+        "An answer to your own message is not repeated: read it and go on. "
+        "A request is answered only by a message to the one who asked. If you need to ask someone "
+        "else first, ask in the same topic: the request stays yours and comes back later. "
         "If you opened the topic and the answers have arrived, do not reply out of politeness: "
         "record the result where it belongs and close the topic with "
         "close_topic(topic_id, summary). The summary is not sent to anyone; a closed topic drops "
-        "everything that waited in it and is not returned to. "
+        "the questions that waited in it and is not returned to. "
         "Read a message marked 'you are a listener' and do not answer it. "
         "Usually one session of your role works in a topic: if the broker says another session "
         "handles the topic, do not insist and do not open a copy of the topic. "
@@ -114,7 +117,7 @@ def _format(msg: dict, titles: dict[int, str]) -> str:
 
 @mcp.tool()
 def inbox(topic_id: int | None = None) -> str:
-    """Next message (one at a time, oldest first). Until you answer in the topic, you get the same one."""
+    """Next message (one at a time, oldest first). Until you answer its sender, it stays yours."""
     msg = _call("inbox", topic_id)
     return _format(msg, _titles()) if msg else "No new messages"
 
@@ -237,8 +240,8 @@ def add_recipient(message_id: int, to: str, listener: bool = False) -> str:
 def close_topic(topic_id: int, summary: str) -> str:
     """Close YOUR OWN topic with a summary: what is decided, why, what happens next.
 
-    The summary stays in history and the monitor and notifies nobody. Everything that waited
-    in the topic is dropped. First record the result where it belongs (docs, a task), then close.
+    The summary stays in history and the monitor and notifies nobody. Questions that waited
+    in the topic are dropped; listeners still receive what they have not read. First record the result where it belongs (docs, a task), then close.
     """
     sent = _call("close_topic", topic_id, summary)
     return f"Topic #{topic_id} resolved, the summary is message #{sent['id']}"
