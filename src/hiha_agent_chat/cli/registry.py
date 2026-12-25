@@ -44,8 +44,8 @@ def register(sub) -> None:
 def _session_line(s) -> str:
     state = s.status
     tag = "  [USER]" if getattr(s, "attended", False) else ""
-    tag += "  пульс" if getattr(s, "keepalive", False) else ""
-    return f"#{s.id}  {s.agent_id}  {state}  pid={s.pid or '-'}  lease до {s.lease_expires_at:%H:%M:%S}{tag}"
+    tag += "  keepalive" if getattr(s, "keepalive", False) else ""
+    return f"#{s.id}  {s.agent_id}  {state}  pid={s.pid or '-'}  lease until {s.lease_expires_at:%H:%M:%S}{tag}"
 
 
 def dispatch(args) -> bool:
@@ -64,7 +64,7 @@ def dispatch(args) -> bool:
             a, created = registry.register_agent(
                 AgentIn(id=args.id, role=args.role, soul=args.soul)
             )
-            print(f"Агент {a.id} {'создан' if created else 'обновлён'}")
+            print(f"Agent {a.id} {'created' if created else 'updated'}")
         case "agent", "list":
             for a in registry.list_agents():
                 print(f"{a.id}  {a.role}")
@@ -81,7 +81,7 @@ def dispatch(args) -> bool:
                 )
             )
             print(_session_line(registry.session_view(s.id)))
-            print(f"token: {s.token}  (показан один раз; нужен для действий через API)")
+            print(f"token: {s.token}  (shown once; needed for actions through the API)")
         case "session", "list":
             for s in registry.session_views():
                 if args.agent and s.agent_id != args.agent:
@@ -97,5 +97,5 @@ def dispatch(args) -> bool:
         case "session", "stop":
             print(_session_line(registry.unregister_session(args.id)))
         case "session", "expire":
-            print(f"Закрыто сессий: {registry.expire_sessions()}")
+            print(f"Sessions closed: {registry.expire_sessions()}")
     return True

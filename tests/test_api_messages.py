@@ -30,7 +30,7 @@ def test_message_api_flow(db) -> None:
     assert sent.status_code == 201 and sent.json()["created_at"].endswith("Z")
     mid = sent.json()["id"]
     assert c.get(f"{API}/sessions/{tester}/pending").json() == [
-        {"topic_id": tid, "count": 1, "full": False}
+        {"topic_id": tid, "count": 1, "last_message_id": mid, "full": False}
     ]
 
     got = c.post(f"{API}/sessions/{tester}/inbox")  # письмо закрепляется за сессией
@@ -119,3 +119,50 @@ def test_priority_and_assignment_api(db) -> None:
         ).status_code
         == 422
     )
+
+
+def _send(c: TestClient, sender: int, to: str, text: str, topic_id: int) -> int:
+    body = {"to": [to], "text_msg": text, "topic_id": topic_id}
+    return c.post(f"{API}/sessions/{sender}/messages", json=body).json()["id"]
+
+
+def _queue(c: TestClient, session: int) -> list[tuple[int, int, int]]:
+    """(тема, писем, самое новое) из pending сессии."""
+    rows = c.get(f"{API}/sessions/{session}/pending").json()
+    return [(r["topic_id"], r["count"], r["last_message_id"]) for r in rows]
+
+
+def test_pending_names_the_newest_waiting_letter(db) -> None:
+    c = TestClient(app)
+    dev, tester = _session(c, "dev"), _session(c, "tester")
+    topics = [
+        c.post(f"{API}/sessions/{dev}/topics", json={"title": t}).json()["id"] for t in ("a", "b")
+    ]
+    first = _send(c, dev, "tester", "1", topics[0])
+    assert _queue(c, tester) == [(topics[0], 1, first)]
+    other = _send(c, dev, "tester", "в другой теме", topics[1])
+    second = _send(c, dev, "tester", "2", topics[0])
+    assert _queue(c, tester) == [(topics[0], 2, second), (topics[1], 1, other)]
+    c.post(f"{API}/sessions/{tester}/inbox")  # берёт первое: новейшее в теме прежнее
+    assert _queue(c, tester) == [(topics[0], 2, second), (topics[1], 1, other)]
+    waited = c.get(f"{API}/sessions/{dev}/wait", params={"timeout": 1})
+    assert waited.status_code == 204  # отправителю ничего не ждать
+
+
+def test_the_queue_state_differs_after_a_reply_although_the_count_is_the_same(db) -> None:
+    """D1 без канала: письмо 2 пришло, пока сессия держала письмо 1. Число то же, письмо другое."""
+    c = TestClient(app)
+    dev, tester = _session(c, "dev"), _session(c, "tester")
+    topic = c.post(f"{API}/sessions/{dev}/topics", json={"title": "t"}).json()["id"]
+    first = _send(c, dev, "tester", "1", topic)
+    before = c.get(f"{API}/sessions/{tester}/wait", params={"timeout": 1}).json()
+    c.post(f"{API}/sessions/{tester}/inbox")
+    second = _send(c, dev, "tester", "2", topic)
+    c.post(
+        f"{API}/sessions/{tester}/messages",
+        json={"to": ["dev"], "text_msg": "ответ", "reply_to": first},
+    )
+    after = c.get(f"{API}/sessions/{tester}/wait", params={"timeout": 1}).json()
+    assert [(p["count"], p["last_message_id"]) for p in before] == [(1, first)]
+    assert [(p["count"], p["last_message_id"]) for p in after] == [(1, second)]
+    assert before != after

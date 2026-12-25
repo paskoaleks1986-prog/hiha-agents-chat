@@ -10,6 +10,17 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "hiha hook stop",
+            "timeout": 5
+          }
+        ]
+      }
     ]
   }
 }

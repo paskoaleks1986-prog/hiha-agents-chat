@@ -31,15 +31,15 @@ def dispatch(args, rest: list[str]) -> bool:
             return True
         from hiha_agent_chat.storage.repositories import user
 
-        login = args.login or input("Логин: ")
-        password = getpass.getpass("Пароль: ")
+        login = args.login or input("Login: ")
+        password = getpass.getpass("Password: ")
         if not login or not password:
-            print("Логин и пароль не могут быть пустыми")
-        elif password != getpass.getpass("Повтор пароля: "):
-            print("Пароли не совпали")
+            print("Login and password must not be empty")
+        elif password != getpass.getpass("Repeat password: "):
+            print("Passwords do not match")
         else:
             user.add_user(login, password)
-            print(f"Пользователь {login} сохранён")
+            print(f"User {login} saved")
         return True
 
     return False

@@ -87,6 +87,7 @@ class CloseIn(BaseModel):
 class PendingOut(BaseModel):
     topic_id: int
     count: int
+    last_message_id: int  # самое новое из ждущих: при том же count отличает новое письмо
     full: bool = False  # тема набрала лимит: новых ответов не будет, её пора закрывать
 
 

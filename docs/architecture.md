@@ -23,18 +23,25 @@ HTTP /api/v1 · CLI · монитор          транспорты, перев�
 
 ```text
 main.py            FastAPI: lifespan (init_db), монитор, /api/v1, обработчики ошибок, /health
-monitor.py         веб-монитор: вход (с ограничением попыток), панель сессий, дерево писем; templates/
+monitor.py         веб-монитор: вход (с ограничением попыток), панель сессий, дерево писем; templates/.
+                   Шаблоны: _style.html (все стили и цвета), monitor.html (каркас и скрипт), _rows.html
+                   (строка темы и карточка письма), log*.html, sessions.html, topics.html, login.html.
+                   Цвет роли — по порядку её регистрации (monitor._colors), восемь цветов по кругу.
+                   Журнал — окно с прокруткой и страницами по id письма: живая часть (новее якоря)
+                   перечитывается, история (`/log?before=`) подгружается по мере прокрутки
 cli/               __init__ (парсер, main, server, db), commands (log, user),
                    registry (agent, session), chat (topic, send, inbox, pending, tokens), msglog
 config/            AppSettings (pydantic-settings, префикс HIHA_), get_settings()
 core/              registry.py, message.py, notify.py (колбэки)
-db/                engine (sync + async, PRAGMA), session, init (init/drop/check), migrate (Alembic)
+db/                engine (синхронный, PRAGMA), session, init (init/drop/check), migrate (Alembic)
 models/            ORM (models_chat, models_user), enums, base
 schemas/           base (UtcDatetime, ReadModel), registry, message (тела запросов), cli (письма, темы)
 storage/           migrations/ (Alembic), repositories/ (chat, registry, user)
 transports/http/   registry.py, messages.py, errors.py, params.py (токен сессии)
 adapters/claude_code/  session_start.py — хук SessionStart: стартовый контекст роли (только GET)
-transports/mcp/    broker.py (HTTP-клиент с токеном), server_mcp.py (инструменты), claude/channel.py (событие о почте); плагин — integrations/claude-code/plugin
+                       stop.py — хук Stop: напоминание о невзятой почте в конце хода (только GET)
+transports/mcp/    broker.py (HTTP-клиент с токеном), server_mcp.py (инструменты), claude/channel.py (событие о почте;
+                   стоит на внутренностях SDK: `mcp` 2.4, при обновлении обязателен tests/test_mcp_process.py); плагин — integrations/claude-code/plugin
 errors.py          группы ошибок и политика логов
 clock.py           utcnow / as_utc / to_local
 tokens.py          оценка токенов
@@ -56,7 +63,7 @@ tokens.py          оценка токенов
 - **MCP (`keepalive`)**: поток в `transports/mcp/broker.py` шлёт heartbeat каждую треть `keepalive_lease_seconds` (90 с). Убитый процесс освобождает письмо и место роли в теме через этот срок. Поток останавливается при штатном выходе и при смерти runtime (сменился родитель процесса).
 - **CLI и свой HTTP-клиент**: живут по действиям, `session_lease_seconds`; с письмом на руках — не меньше `claim_hold_seconds`.
 - **Рестарт брокера**: `main.py` при старте даёт недавно истёкшим keepalive-сессиям один новый срок, чтобы живые сохранили номер и письма.
-- Heartbeat не меняет `last_activity_at`: по нему видно, что процесс жив, а агент молчит. Письмо у такого агента перехватывается через `claim_hold_seconds`.
+- Heartbeat и вход в `wait` не меняют `last_activity_at`: по нему видно, что процесс жив, а агент молчит. Письмо у такого агента перехватывается через `claim_hold_seconds`.
 
 ## Архивы
 

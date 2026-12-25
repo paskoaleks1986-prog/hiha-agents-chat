@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import and_, case, select, update
+from sqlalchemy import and_, case, select, text, update
 
 from hiha_agent_chat.db import SyncSessionFactory
 from hiha_agent_chat.models import Agent, AgentSession
@@ -29,6 +29,12 @@ def get_agent(agent_id: str) -> AgentRead | None:
     with SyncSessionFactory() as db:
         agent = db.get(Agent, agent_id)
         return AgentRead.model_validate(agent) if agent else None
+
+
+def agent_order() -> list[str]:
+    """id агентов в порядке регистрации: у новых номер больше, у прежних не меняется."""
+    with SyncSessionFactory() as db:
+        return list(db.scalars(select(Agent.id).order_by(text("rowid"))))
 
 
 def list_agents() -> list[AgentRead]:

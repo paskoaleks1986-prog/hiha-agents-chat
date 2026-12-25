@@ -3,7 +3,7 @@ from pathlib import Path
 from sqlalchemy import inspect, text
 
 from hiha_agent_chat.config import get_settings
-from hiha_agent_chat.db import async_engine, sync_engine
+from hiha_agent_chat.db import sync_engine
 from hiha_agent_chat.db.migrate import upgrade
 from hiha_agent_chat.models import Base
 
@@ -14,7 +14,7 @@ def drop_db() -> bool:
     """Удалить файл SQLite вместе с WAL-файлами. True — удалили, False — файла не было."""
     settings = get_settings()
     if settings.storage.backend != "sqlite":
-        raise RuntimeError("drop_db поддерживает только sqlite")
+        raise RuntimeError("drop_db supports sqlite only")
 
     path = settings.storage.resolved_path
     if not path.exists():
@@ -22,7 +22,6 @@ def drop_db() -> bool:
 
     # закрыть пул соединений, иначе файл останется открытым
     sync_engine.dispose()
-    async_engine.sync_engine.dispose()
 
     # в WAL-режиме рядом лежат -wal и -shm, без них удаление неполное
     for suffix in ("", "-wal", "-shm"):

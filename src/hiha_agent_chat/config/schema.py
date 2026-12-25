@@ -37,14 +37,10 @@ class StorageSettings(BaseModel):
     def db_url(self) -> str:
         return f"{self.backend}:///{self.resolved_path}"
 
-    @property
-    def async_db_url(self) -> str:
-        return f"{self.backend}+aiosqlite:///{self.resolved_path}"
-
 
 class RegistrySettings(BaseModel):
-    # Claude Code молчит минутами, поэтому lease не секундный. Обычной сессии (CLI, HTTP) отдельный
-    # heartbeat не нужен: активность подтверждают сами действия (send, inbox, pending, вход в wait…)
+    # срок обычной сессии (CLI, свой HTTP-клиент): отдельный heartbeat ей не нужен, активность
+    # подтверждают сами действия (send, inbox, pending, вход в wait…). У MCP свой срок, см. ниже
     session_lease_seconds: int = Field(default=600, gt=0)
     # срок сессии с keepalive (MCP): процесс подтверждает жизнь каждую треть срока. Убитая сессия
     # освобождает письма и место в теме через это время, а не через claim_hold_seconds

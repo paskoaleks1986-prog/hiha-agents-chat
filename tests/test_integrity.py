@@ -238,7 +238,7 @@ def test_lost_answer_neither_closes_the_topic_nor_duplicates(db, monkeypatch) ->
     with pytest.raises(Exception, match="timed out"):
         server_mcp.send(["dba"], "важное", topic="Тема")
     assert [t.status for t in message.list_topics()] == ["open"]
-    assert "уже отправлено" in server_mcp.send(["dba"], "важное", topic="Тема")
+    assert "already sent" in server_mcp.send(["dba"], "важное", topic="Тема")
     assert len(message.list_topics()) == 1 and len(message.history(None)) == 1
 
 
@@ -254,7 +254,7 @@ def test_add_recipient_tool(db, monkeypatch) -> None:
     _session("security")
     _mcp(monkeypatch)
     server_mcp.send(["dba"], "вопрос", topic="t")
-    assert "добавлен" in server_mcp.add_recipient(1, "security")
+    assert "added" in server_mcp.add_recipient(1, "security")
     assert _recipients(1) == {"dba": None, "security": None}
 
 

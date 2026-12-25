@@ -1,16 +1,17 @@
+"""Точка входа `hiha`.
+
+Импорты здесь только лёгкие: `hiha mcp` и `hiha hook` запускает Claude Code при старте сессии,
+и первый ход агента их не ждёт. БД, сервер и остальные команды подгружаются, когда нужны.
+"""
+
 import argparse
 import logging
 import os
 import sys
 
-import uvicorn  # type: ignore
-
 from hiha_agent_chat import __version__
-from hiha_agent_chat.cli import chat as chat_cmds
-from hiha_agent_chat.cli import commands as basic
-from hiha_agent_chat.cli import registry as registry_cmds
-from hiha_agent_chat.config import get_settings
-from hiha_agent_chat.errors import StorageError, to_chat_error
+
+RUNTIME_COMMANDS = ("mcp", "hook")  # их вызывает runtime агента, а не человек
 
 
 def _port(value: str) -> int:
@@ -20,7 +21,7 @@ def _port(value: str) -> int:
     return int(value)
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser(runtime_only: bool = False) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="hiha",
         description="HiHaAgentChat local agent message broker",
@@ -28,6 +29,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("--debug", action="store_true", help="Show logs and tracebacks on errors")
     sub = parser.add_subparsers(dest="command")
+    _add_runtime_commands(sub)
+    if runtime_only:
+        return parser
+    from hiha_agent_chat.cli import chat as chat_cmds
+    from hiha_agent_chat.cli import commands as basic
+    from hiha_agent_chat.cli import registry as registry_cmds
 
     server = sub.add_parser("server", help="Manage the HiHaAgentChat server")
     server_commands = server.add_subparsers(dest="server_command")
@@ -61,21 +68,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
     basic.register(sub)
     registry_cmds.register(sub)
+    chat_cmds.register(sub)
+    return parser
+
+
+def _add_runtime_commands(sub) -> None:
     mcp_cmd = sub.add_parser("mcp", help="Run the MCP server (stdio) for an agent runtime")
     mcp_cmd.add_argument(
         "--channel", action="store_true", help="Claude Code channel: also pushes new-mail events"
     )
     mcp_cmd.add_argument("--agent", help="Agent id (default: AGENT_NAME)")
     hook = sub.add_parser("hook", help="Runtime hooks (called by Claude Code, not by hand)")
-    hook.add_subparsers(dest="hook_command", required=True).add_parser(
+    hooks = hook.add_subparsers(dest="hook_command", required=True)
+    hooks.add_parser(
         "session-start", help="Print the role's session context for a SessionStart hook"
     )
-    chat_cmds.register(sub)
-    return parser
+    hooks.add_parser("stop", help="Ask the agent to take waiting mail before it stops")
 
 
 def main() -> None:
-    parser = build_parser()
+    # команды runtime разбираем без остальных: их парсеры тянут за собой БД и сервер
+    runtime = next((a for a in sys.argv[1:] if not a.startswith("-")), None) in RUNTIME_COMMANDS
+    parser = build_parser(runtime_only=runtime)
     args, rest = parser.parse_known_args()
     if rest and args.command != "log":
         parser.error(f"unrecognized arguments: {' '.join(rest)}")
@@ -93,6 +107,8 @@ def main() -> None:
     except Exception as exc:
         if args.debug:
             raise
+        from hiha_agent_chat.errors import StorageError, to_chat_error
+
         # одна понятная строка вместо трейса; код 2 — проблема инфраструктуры, 1 — ошибка запроса
         err = to_chat_error(exc)
         print(f"Error: {err or exc}", file=sys.stderr)
@@ -101,9 +117,14 @@ def main() -> None:
 
 def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, rest: list[str]) -> None:
     if args.command == "hook":
-        from hiha_agent_chat.adapters.claude_code import session_start
+        if args.hook_command == "stop":
+            from hiha_agent_chat.adapters.claude_code import stop
 
-        session_start.run()
+            stop.run()
+        else:
+            from hiha_agent_chat.adapters.claude_code import session_start
+
+            session_start.run()
         return
     if args.command == "mcp":
         if args.agent:
@@ -117,11 +138,27 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, rest: list[s
 
             server_mcp.run()
         return
+    from hiha_agent_chat.cli import chat as chat_cmds
+    from hiha_agent_chat.cli import commands as basic
+    from hiha_agent_chat.cli import registry as registry_cmds
+
     if args.command == "server" and args.server_command == "start":
+        import uvicorn
+
+        from hiha_agent_chat.config import get_settings
+
         settings = get_settings()
         host = args.host or settings.server.host
         port = args.port or settings.server.port
-        uvicorn.run("hiha_agent_chat.main:app", host=host, port=port, reload=False)
+        settings.server.host, settings.server.port = host, port  # приложение читает их из настроек
+        # без предела остановка ждала бы открытые long-poll каналов (до 30 с на каждый)
+        uvicorn.run(
+            "hiha_agent_chat.main:app",
+            host=host,
+            port=port,
+            reload=False,
+            timeout_graceful_shutdown=3,
+        )
         return
     if basic.dispatch(args, rest) or registry_cmds.dispatch(args) or chat_cmds.dispatch(args):
         return
@@ -134,13 +171,13 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, rest: list[s
 
         if args.db_command == "create":
             init_db()
-            print("БД создана:", check_db()["path"])
+            print("Database created:", check_db()["path"])
         elif args.db_command == "check":
             info = check_db()
-            print(f"Файл:       {info['path']}")
-            print(f"Существует: {info['exists']}")
-            print(f"FK:         {info['foreign_keys']}")
-            print(f"Нет таблиц: {info['missing_tables'] or 'нет, всё на месте'}")
+            print(f"File:           {info['path']}")
+            print(f"Exists:         {info['exists']}")
+            print(f"FK:             {info['foreign_keys']}")
+            print(f"Missing tables: {info['missing_tables'] or 'none'}")
             raise SystemExit(0 if info["exists"] and not info["missing_tables"] else 1)
         elif args.db_command == "status":
             from hiha_agent_chat.cli import archive as archive_cmds
@@ -165,10 +202,10 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, rest: list[s
             archive_cmds.close_topics(args.topic_id)
         elif args.db_command == "drop":
             path = check_db()["path"]
-            if not args.yes and input(f"Удалить {path}? [y/N] ").lower() != "y":
-                print("Отменено")
+            if not args.yes and input(f"Delete {path}? [y/N] ").lower() != "y":
+                print("Cancelled")
                 return
-            print("удалена" if drop_db() else "файла нет")
+            print("deleted" if drop_db() else "no such file")
         elif args.db_command == "upgrade":
             migrate.upgrade()
         elif args.db_command == "downgrade":

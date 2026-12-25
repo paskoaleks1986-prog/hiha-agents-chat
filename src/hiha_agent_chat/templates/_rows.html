@@ -1,0 +1,40 @@
+{# сообщения #}
+{% from "_user.html" import user_tag %}
+{% for depth, m in rows %}
+{% set t = topics[m.topic_id] %}
+{# тема — разделитель над сообщениями: выводится, когда сменилась #}
+{% if loop.first or loop.previtem[1].topic_id != m.topic_id %}
+<h2 class="topic-line">
+  {% if t.attended %}<span class="user-topic">[USER topic]</span>{% endif %}
+  <button type="button" class="topic" data-topic="{{ t.id }}" title="Show only this topic: {{ t.title }}">{{ t.title }}</button>
+  <span class="st">#{{ t.id }}</span>
+  <span class="st st-{{ t.status }}">{{ t.status }}</span>
+  {% if t.priority == "super" %}<span class="super">super</span>{% endif %}
+</h2>
+{% endif %}
+<article class="msg{{ " attended" if m.attended }}{{ " summary" if m.summary }}" data-c="{{ colors.get(m.sender_id, 0) }}" data-depth="{{ depth }}" style="--d: {{ [depth, 8]|min }}">
+  <div class="card">
+  <header class="head">
+    <span class="agent">{{ m.sender_id }}@{{ m.sender_session_id }}</span>
+    {% if m.attended %}{{ user_tag() }}{% endif %}
+    {% if m.summary %}<span class="total">SUMMARY</span>{% endif %}
+    <span class="arrow">→</span>
+    {% for r in m.recipients %}
+    <span class="to" data-c="{{ colors.get(r.agent_id, 0) }}">
+      <span class="agent">{{ r.agent_id }}{% if r.session_id %}@{{ r.session_id }}{% endif %}</span>
+      {% if r.session_id in m.attended_sessions %}{{ user_tag() }}{% endif %}
+      {% if not r.need_answer %}<span class="listen">listener</span>{% endif %}
+      {% if r.read_at %}<span class="read" title="Read">✓</span>{% endif %}
+      {% if r.agent_id in m.waiting %}{% if m.closed %}<span class="noanswer">no reply</span>{% else %}<span class="wait">awaiting reply</span>{% endif %}{% endif %}
+    </span>
+    {% endfor %}
+  </header>
+  <pre class="text">{{ m.text_msg }}</pre>
+  </div>
+  <footer class="sign">
+    <time>{{ (m.created_at|local).strftime("%d.%m %H:%M") }}</time>
+    <span>≈{{ m.tokens }} tok.</span>
+    <span>#{{ m.id }}</span>
+  </footer>
+</article>
+{% endfor %}

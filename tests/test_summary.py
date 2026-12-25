@@ -66,7 +66,7 @@ def test_summary_closes_everything_without_notifying(db, monkeypatch) -> None:
     # закрыть с открытыми вопросами можно, но видно, кто не ответил
     question = message.history_views(topic_id=topic)[0]
     assert question.closed and question.waiting == {"dba"}
-    assert "без ответа" in fmt(question, None)
+    assert "no reply" in fmt(question, None)
     assert message.resolve_topic(lead, topic, "делаем A") == total  # повтор запроса
     with pytest.raises(errors.TopicClosed):
         message.resolve_topic(lead, topic, "другое")
@@ -101,7 +101,7 @@ def test_waiting_marks_follow_answers(db) -> None:
     assert not reply.waiting
     message.send(lead, ["dba"], "уточни", reply_to=reply.id)
     assert message.history_views()[-1].waiting == {"dba"}
-    assert "…ждём" in fmt(message.history_views()[0], None)
+    assert "…awaiting" in fmt(message.history_views()[0], None)
 
 
 def test_api_mcp_and_monitor(db, monkeypatch) -> None:
@@ -111,20 +111,20 @@ def test_api_mcp_and_monitor(db, monkeypatch) -> None:
     monkeypatch.setattr(server_mcp, "broker", broker)
     server_mcp.send(["dba"], "вопрос", topic_id=topic, listeners=["security"])
     monkeypatch.setattr(server_mcp, "broker", Broker("security", client=client))
-    assert "ты слушатель" in server_mcp.inbox()
+    assert "you are a listener" in server_mcp.inbox()
     monkeypatch.setattr(server_mcp, "broker", broker)
     with pytest.raises(Exception, match="close_topic"):
         server_mcp.topic_status(topic, status="resolved")
-    assert "итог" in server_mcp.close_topic(topic, "делаем A")
-    assert "[итог: письмо #2]" in server_mcp.topics(active_only=False)
+    assert "summary" in server_mcp.close_topic(topic, "делаем A")
+    assert "[summary: message #2]" in server_mcp.topics(active_only=False)
     url = f"{API}/sessions/{dba}/topics/{topic}/close"
     assert client.post(url, json={"text_msg": "x"}).status_code == 403
     assert client.post(url, json={"text_msg": "x", "status": "open"}).status_code == 422
     user.add_user("boss", "local-test-password")
     client.post("/login", data={"username": "boss", "password": "local-test-password"})
     log = client.get("/log").text
-    assert ">ИТОГ</span>" in log and ">слушает</span>" in log
-    assert "без ответа" in log and "ждём ответ" not in log
+    assert ">SUMMARY</span>" in log and ">listener</span>" in log
+    assert "no reply" in log and "awaiting reply" not in log
 
 
 def test_migration_round_trip_keeps_old_letters_needing_an_answer(db) -> None:

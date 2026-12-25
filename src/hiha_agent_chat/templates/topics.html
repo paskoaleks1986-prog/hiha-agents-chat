@@ -1,13 +1,22 @@
+{# темы #}
 {% from "_user.html" import user_tag %}
-<p class="sum">{% if fill.limit %}писем {{ fill.messages }} из {{ fill.limit }} ({{ fill.percent }}%){% else %}писем {{ fill.messages }}{% endif %}{% if fill.finished_messages %}, из них в завершённых темах {{ fill.finished_messages }}{% endif %}</p>
-<details>
-  <summary>незавершённые темы: {{ topics|length }}</summary>
-  <table>
-    {% for t in topics[:100] %}
-    <tr{% if t.attended %} class="attended"{% endif %}>
-      <td>#{{ t.id }}</td><td>{{ t.title }}{% if t.attended %}{{ user_tag() }}{% endif %}</td><td>{{ t.status }}</td><td>{{ t.opened_by }}</td>
-      <td><button hx-post="/topics/{{ t.id }}/close" hx-target="closest div" hx-swap="innerHTML" hx-confirm="Закрыть тему #{{ t.id }}?">закрыть</button></td>
-    </tr>
-    {% endfor %}
-  </table>
+<details id="d-topics">
+  <summary class="side-title">unfinished topics: <b>{{ topics|length }}</b></summary>
+  <ul class="rows topics">
+  {% for t in topics[:100] %}
+    <li>
+      <div class="line">
+        <span><button type="button" class="topic" data-topic="{{ t.id }}" title="Show only this topic">{{ t.title }}</button>{% if t.attended %} {{ user_tag() }}{% endif %}</span>
+        <button type="button" class="btn" hx-post="/topics/{{ t.id }}/close" hx-target="#topics" hx-swap="innerHTML" hx-confirm="Close topic #{{ t.id }}?">close</button>
+      </div>
+      <div class="sub">
+        <span>#{{ t.id }}</span>
+        <span class="st st-{{ t.status }}">{{ t.status }}</span>
+        {% if t.priority == "super" %}<span class="super">super</span>{% endif %}
+        <span class="agent" data-c="{{ colors.get(t.opened_by, 0) }}">{{ t.opened_by }}</span>
+      </div>
+    </li>
+  {% endfor %}
+  </ul>
 </details>
+<span id="stat-fill" hx-swap-oob="true"{% if fill.limit and fill.percent >= 80 %} class="full"{% endif %}>messages: {{ fill.messages }}{% if fill.limit %} of {{ fill.limit }} ({{ fill.percent }}%){% endif %}{% if fill.finished_messages %}, {{ fill.finished_messages }} in finished topics{% endif %}</span>

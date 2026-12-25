@@ -613,15 +613,28 @@ def pending(
     session_id: int, hold: timedelta = DEFAULT_HOLD, limit: int = 0, per_role: int = 0
 ) -> dict[int, int]:
     """Сколько писем ждёт сессию по темам: {topic_id: количество}. Ничего не закрепляет."""
+    queue = queue_state(session_id, hold, limit, per_role)
+    return {topic_id: count for topic_id, (count, _) in queue.items()}
+
+
+def queue_state(
+    session_id: int, hold: timedelta = DEFAULT_HOLD, limit: int = 0, per_role: int = 0
+) -> dict[int, tuple[int, int]]:
+    """Очередь сессии по темам: {topic_id: (писем ждёт, id самого нового из них)}.
+
+    Одного счётчика мало, чтобы отличить новое письмо от прежнего: «одно ждёт» бывает до и
+    после ответа. Ничего не закрепляет.
+    """
     now = utcnow()
     with SyncSessionFactory() as db:
         role = _live_session(db, session_id, now).agent_id
         taken = _taken(db, role, session_id, now, per_role)
         rows = db.execute(_waiting(role, session_id, now, hold, limit, taken)).all()
-    counts: dict[int, int] = defaultdict(int)
+    queue: dict[int, tuple[int, int]] = {}
     for _, msg in rows:
-        counts[msg.topic_id] += 1
-    return dict(counts)
+        count, newest = queue.get(msg.topic_id, (0, 0))
+        queue[msg.topic_id] = (count + 1, max(newest, msg.id))
+    return queue
 
 
 def full_topics(topic_ids: Sequence[int], limit: int) -> set[int]:

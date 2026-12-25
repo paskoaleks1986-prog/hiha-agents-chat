@@ -1,7 +1,7 @@
 """Письма и темы от имени сессии: политика поверх репозитория чата.
 
-Что здесь: любой вызов живой сессии продлевает её lease (отдельный heartbeat не нужен),
-сессия, которая держит письмо, живёт до claim_hold_seconds, роль для темы берётся из сессии.
+Что здесь: любой вызов живой сессии продлевает её lease, обычная сессия с письмом на руках
+живёт до claim_hold_seconds (у MCP-сессии с keepalive срок свой), роль для темы берётся из сессии.
 Что в репозитории: проверки, которым нужна одна транзакция с записью (получатели, тема,
 статус темы, закрытая сессия).
 """
@@ -145,17 +145,28 @@ def remove_recipient(session_id: int, message_id: int, role: str) -> MessageOut:
     return chat.get_message(message_id)
 
 
+def _counts(queue: dict[int, tuple[int, int]]) -> dict[int, int]:
+    return {topic_id: count for topic_id, (count, _) in queue.items()}
+
+
 def wait_ready(session_id: int, touch: bool = True) -> dict[int, int] | None:
-    """Есть ли что-то для сессии, которая свободна. Занятая сессия ничего не ждёт (None).
+    """Есть ли что-то для сессии, которая свободна: число писем по темам. См. wait_state."""
+    queue = wait_state(session_id, touch)
+    return _counts(queue) if queue else None
+
+
+def wait_state(session_id: int, touch: bool = True) -> dict[int, tuple[int, int]] | None:
+    """Очередь свободной сессии (см. chat.queue_state). Занятая сессия ничего не ждёт (None).
 
     touch=True продлевает lease. Long-poll делает это один раз при входе в ожидание, повторные
     проверки в цикле (touch=False) только читают: запись на каждом проходе не нужна.
+    Ожидание — не действие keepalive-сессии: в него по кругу входит канал, а не агент.
     """
     if touch:
-        registry.heartbeat(session_id)
+        registry.heartbeat(session_id, ping=True)
     if chat.holds_claim(session_id, _hold(), _limit(), _per_role()):
         return None
-    return chat.pending(session_id, _hold(), _limit(), _per_role()) or None
+    return chat.queue_state(session_id, _hold(), _limit(), _per_role()) or None
 
 
 def inbox(session_id: int, topic_id: int | None = None) -> MessageOut | None:
@@ -169,8 +180,13 @@ def inbox(session_id: int, topic_id: int | None = None) -> MessageOut | None:
 
 def pending(session_id: int) -> dict[int, int]:
     """Сколько писем ждёт сессию по темам. Ничего не закрепляет."""
+    return _counts(pending_state(session_id))
+
+
+def pending_state(session_id: int) -> dict[int, tuple[int, int]]:
+    """Как pending, но с id самого нового ждущего письма темы."""
     registry.heartbeat(session_id)
-    return chat.pending(session_id, _hold(), _limit(), _per_role())
+    return chat.queue_state(session_id, _hold(), _limit(), _per_role())
 
 
 def full_topics(topic_ids: list[int]) -> set[int]:

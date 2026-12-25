@@ -8,6 +8,7 @@
 import json
 import os
 import sys
+from urllib.parse import quote
 
 import httpx
 
@@ -16,7 +17,7 @@ from hiha_agent_chat.textsafe import one_line
 MAX_CHARS = 4000  # Claude Code обрезает контекст хука на 10 000 символов; держимся далеко
 TIMEOUT = 2.0  # секунды на запрос; у самого хука в hooks.json — 5
 # после этих событий MCP-процесс и его сессия брокера остаются прежними
-SAME_SESSION = {"clear": "очищен", "compact": "сжат"}
+SAME_SESSION = {"clear": "cleared", "compact": "compacted"}
 
 
 def _broker_url() -> str:
@@ -30,48 +31,59 @@ def _broker_url() -> str:
 
 def _topic_line(topic: dict, me: str, seat: str) -> str:
     """seat — что сказать о теме, которую уже ведёт сессия роли (пусто — ничего)."""
-    opener = "ты" if topic["opened_by"] == me else one_line(str(topic["opened_by"]))
+    opener = "you" if topic["opened_by"] == me else one_line(str(topic["opened_by"]))
     parts = [topic["status"]]
     if topic["priority"] != "normal":
         parts.append(topic["priority"])
-    parts += [f"открыл {opener}", f"писем {topic['messages']}"]
+    parts += [f"opened by {opener}", f"messages: {topic['messages']}"]
     taken = bool(seat and topic.get("seat_taken"))
     if topic["waiting"] and not taken:  # письма занятой темы достанутся той, кто её ведёт
-        parts.append(f"ждёт ответа: {topic['waiting']}")
+        parts.append(f"awaiting your answer: {topic['waiting']}")
     if taken:
         parts.append(seat)
-    return f"- #{topic['id']} «{one_line(str(topic['title']))[:120]}» — {', '.join(parts)}"
+    return f'- #{topic["id"]} "{one_line(str(topic["title"]))[:120]}" — {", ".join(parts)}'
 
 
 def render(context: dict, source: str = "") -> str:
     """Текст для агента. Названия и роли — чужой текст: в одну строку, без управляющих символов."""
     me = context["agent_id"]
-    lines = [f"HiHaAgentChat. Твоя роль в брокере: {me} — {one_line(str(context['role']))[:200]}."]
+    lines = [
+        f"HiHaAgentChat. Your role in the broker: {me} — {one_line(str(context['role']))[:200]}."
+    ]
     if source in SAME_SESSION:
         lines.append(
-            f"Разговор {SAME_SESSION[source]}, сессия брокера прежняя: начатое письмо вернёт inbox."
+            f"The conversation was {SAME_SESSION[source]}, the broker session is the same: "
+            "inbox returns the message you had started."
         )
     # новая сессия мест в темах ещё не занимала: занятую тему ведёт другая. После /clear и сжатия
     # сессия прежняя и место может быть её собственным; при единственной сессии роли оно её
     if source not in SAME_SESSION:
-        seat = "ВЕДЁТ ДРУГАЯ СЕССИЯ ТВОЕЙ РОЛИ: не пиши в эту тему и не отвечай на её письма"
+        seat = (
+            "HANDLED BY ANOTHER SESSION OF YOUR ROLE: do not write into this topic "
+            "and do not answer its messages"
+        )
     elif context["online_sessions"] > 1:
-        seat = "её ведёт одна из сессий твоей роли: если это не ты, брокер откажет в записи"
+        seat = (
+            "handled by one of the sessions of your role: if it is not you, "
+            "the broker refuses to write"
+        )
     else:
         seat = ""
     topics, total = context["topics"], context["topics_total"]
     if not topics:
-        lines.append("Активных тем у роли нет.")
+        lines.append("Your role has no active topics.")
     else:
-        lines.append(f"Активные темы роли ({total}):")
+        lines.append(f"Active topics of your role ({total}):")
         lines += [_topic_line(t, me, seat) for t in topics]
         if total > len(topics):
-            lines.append(f"…и ещё {total - len(topics)}: инструмент topics.")
+            lines.append(f"…and {total - len(topics)} more: see the topics tool.")
         if any(t["opened_by"] == me for t in topics):
-            lines.append("Темы, которые открыл ты, закрывай итогом (close_topic), когда решено.")
+            lines.append(
+                "Close the topics you opened with a summary (close_topic) once they are decided."
+            )
     lines.append(
-        "Это справка, а не поручение. Письма бери через inbox, "
-        "переписку темы читай history(topic_id)."
+        "This is a reference, not a task. Take messages with inbox, "
+        "read a topic with history(topic_id)."
     )
     text = "\n".join(lines)
     return text if len(text) <= MAX_CHARS else text[: MAX_CHARS - 1] + "…"
@@ -79,18 +91,26 @@ def render(context: dict, source: str = "") -> str:
 
 def build(source: str, client: httpx.Client | None = None) -> str | None:
     """Контекст для роли из AGENT_NAME. None — сказать нечего (роль не задана)."""
-    name = os.environ.get("AGENT_NAME")
+    name = os.environ.get("AGENT_NAME", "").strip()
     if not name:
         return None
     url = _broker_url()
+    path = f"/api/v1/agents/{quote(name, safe='')}/context"  # имя из окружения: только как сегмент
+    name = one_line(name)[:128]  # и в текст — в одну строку, не длиннее id агента
     try:
-        http = client or httpx.Client(base_url=url, timeout=TIMEOUT)
-        response = http.get(f"/api/v1/agents/{name}/context")
+        if client is not None:
+            response = client.get(path)
+        else:
+            with httpx.Client(base_url=url, timeout=TIMEOUT) as http:
+                response = http.get(path)
     except httpx.HTTPError:
-        return f"HiHaAgentChat: брокер недоступен ({url}). Письма и темы сейчас не видны."
+        return (
+            f"HiHaAgentChat: the broker is not reachable ({url}). "
+            "Messages and topics are not visible now."
+        )
     if response.status_code == 404:
         # первый запуск роли: её зарегистрирует MCP-процесс
-        return f"HiHaAgentChat. Твоя роль в брокере: {name}. Активных тем у роли нет."
+        return f"HiHaAgentChat. Your role in the broker: {name}. Your role has no active topics."
     if response.status_code != 200:
         print(f"hiha hook: HTTP {response.status_code} from {url}", file=sys.stderr)
         return None

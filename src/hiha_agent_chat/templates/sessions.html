@@ -1,12 +1,24 @@
+{# сессии #}
 {% from "_user.html" import user_tag %}
-<table>
-{% for s in sessions %}
-<tr class="{{ s.status }}{{ " attended" if s.attended }}">
-  <td>#{{ s.id }}</td><td>{{ s.agent_id }}{% if s.attended %}{{ user_tag() }}{% endif %}{% if s.keepalive %}<span class="pulse" title="Процесс сам подтверждает, что жив: убитая сессия быстро уходит в offline">пульс</span>{% endif %}</td><td class="state">{{ s.status }}</td>
-  <td>{{ (s.last_activity_at|local).strftime("%d.%m %H:%M:%S") }}</td>
-  <td>{% if s.status == "online" %}до {{ (s.lease_expires_at|local).strftime("%H:%M:%S") }}{% endif %}</td>
-</tr>
-{% else %}
-<tr><td>Сессий нет</td></tr>
-{% endfor %}
-</table>
+{% set online = sessions|selectattr("status", "equalto", "online")|list|length %}
+<details id="d-sessions">
+  <summary class="side-title">sessions: <b>{{ online }} online</b></summary>
+  <ul class="rows">
+  {% for s in sessions %}
+    <li class="{{ s.status }}">
+      <div class="line">
+        <span><span class="agent" data-c="{{ colors.get(s.agent_id, 0) }}">{{ s.agent_id }}@{{ s.id }}</span>{% if s.attended %} {{ user_tag() }}{% endif %}</span>
+        <span class="st st-{{ s.status }}">{{ s.status }}</span>
+      </div>
+      <div class="sub">
+        <time title="Last activity">{{ (s.last_activity_at|local).strftime("%d.%m %H:%M:%S") }}</time>
+        {% if s.status == "online" %}<span>until {{ (s.lease_expires_at|local).strftime("%H:%M:%S") }}</span>{% endif %}
+        {% if s.keepalive %}<span class="pulse" title="The process confirms it is alive: a killed session goes offline quickly">keepalive</span>{% endif %}
+      </div>
+    </li>
+  {% else %}
+    <li>No sessions</li>
+  {% endfor %}
+  </ul>
+</details>
+<span id="stat-online" hx-swap-oob="true"><b>{{ online }}</b> online</span>

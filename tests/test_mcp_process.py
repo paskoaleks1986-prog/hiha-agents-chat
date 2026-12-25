@@ -1,11 +1,16 @@
-"""Настоящие процессы: брокер и MCP по stdio. Проверяется жизненный цикл сессии."""
+"""Настоящие процессы: брокер и MCP по stdio. Жизненный цикл сессии и события канала.
+
+Канал собран на внутренностях SDK `mcp`, поэтому при его обновлении эти тесты обязательны.
+"""
 
 import json
 import os
+import queue
 import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 
 import httpx
@@ -88,3 +93,115 @@ def test_session_lives_exactly_as_long_as_the_process(broker, tmp_path, mode, st
     finally:
         if proc.poll() is None:
             proc.kill()
+
+
+class ChannelProcess:
+    """`hiha mcp --channel` и клиент MCP к нему: ответы и события канала читает отдельный поток."""
+
+    def __init__(self, env: dict, cwd, agent: str) -> None:
+        self.proc = subprocess.Popen(
+            CLI + ["mcp", "--channel"],
+            env=env | {"AGENT_NAME": agent},
+            cwd=cwd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+        self.events: queue.Queue = queue.Queue()
+        self.answers: queue.Queue = queue.Queue()
+        self.requests = 0
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self) -> None:
+        for line in self.proc.stdout:
+            message = json.loads(line)
+            is_event = message.get("method") == "notifications/claude/channel"
+            (self.events if is_event else self.answers).put(message)
+
+    def _write(self, message: dict) -> None:
+        self.proc.stdin.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
+        self.proc.stdin.flush()
+
+    def request(self, method: str, params: dict | None = None) -> dict:
+        self.requests += 1
+        self._write({"id": self.requests, "method": method, "params": params or {}})
+        answer = self.answers.get(timeout=15)
+        assert answer["id"] == self.requests
+        return answer["result"]
+
+    def initialize(self) -> dict:
+        info = {"name": "test", "version": "1"}
+        params = {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": info}
+        result = self.request("initialize", params)
+        self._write({"method": "notifications/initialized"})
+        return result
+
+    def tool(self, name: str, **arguments) -> str:
+        result = self.request("tools/call", {"name": name, "arguments": arguments})
+        return result["content"][0]["text"]
+
+    def event(self, timeout: float = 5.0) -> dict | None:
+        try:
+            return self.events.get(timeout=timeout)["params"]
+        except queue.Empty:
+            return None
+
+    def close(self) -> None:
+        self.proc.stdin.close()
+        try:
+            self.proc.wait(timeout=10)
+        finally:
+            if self.proc.poll() is None:
+                self.proc.kill()
+
+
+@pytest.fixture
+def channel_agent(broker, tmp_path):
+    """Канал роли dev и отправитель chair, который пишет ей письма через HTTP API."""
+    client, env = broker
+    agent = ChannelProcess(env, tmp_path, "dev")
+
+    def post(path: str, token: str | None = None, **body) -> dict:
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        response = client.post(f"/api/v1{path}", json=body, headers=headers)
+        response.raise_for_status()
+        return response.json()
+
+    try:
+        _until(lambda: client.get("/api/v1/sessions", params={"online": True}).json())
+        post("/agents", id="chair", role="chair")
+        chair = post("/sessions", agent_id="chair")
+        base, token = f"/sessions/{chair['id']}", chair["token"]
+        topic = post(f"{base}/topics", token, title="t")["id"]
+
+        def send(text: str) -> int:
+            return post(f"{base}/messages", token, to=["dev"], text_msg=text, topic_id=topic)["id"]
+
+        yield agent, send
+    finally:
+        agent.close()
+
+
+def test_channel_rings_only_after_the_client_listed_the_tools(channel_agent) -> None:
+    agent, send = channel_agent
+    capabilities = agent.initialize()["capabilities"]
+    assert capabilities["experimental"]["claude/channel"] == {}  # без этого Claude не канал
+    send("one")
+    assert agent.event(timeout=3) is None
+    agent.request("tools/list")
+    event = agent.event()  # то же письмо доходит: молчание было из-за клиента, а не сломанный канал
+    assert event and event["meta"] == {"letters": "1", "topic_ids": "1"}
+
+
+def test_channel_rings_for_a_letter_behind_the_one_in_hand(channel_agent) -> None:
+    """D1 на настоящем процессе: письмо 2 приходит, пока письмо 1 взято и не отвечено."""
+    agent, send = channel_agent
+    agent.initialize()
+    agent.request("tools/list")
+    first = send("one")
+    assert agent.event()
+    assert f"#{first} " in agent.tool("inbox")
+    send("two")
+    agent.tool("send", to=["chair"], text="reply", reply_to=first)
+    assert agent.event(), "no event for the second letter"

@@ -155,7 +155,7 @@ def test_api_mcp_cli_and_monitor(db, monkeypatch) -> None:
     monkeypatch.setattr(server_mcp, "broker", None)
     user.add_user("boss", "local-test-password")
     client.post("/login", data={"username": "boss", "password": "local-test-password"})
-    assert client.get("/sessions").text.count(">пульс</span>") == 1
+    assert client.get("/sessions").text.count(">keepalive</span>") == 1
 
 
 @pytest.mark.parametrize(
@@ -214,3 +214,26 @@ def test_huge_pid_and_bad_port_are_rejected(db) -> None:
     for port in ("0", "65536", "999999", "x"):
         with pytest.raises(SystemExit):
             build_parser().parse_args(["server", "start", "--port", port])
+
+
+def test_waiting_for_mail_is_not_activity_of_a_keepalive_session(db) -> None:
+    """D2: в wait по кругу входит канал, а не агент."""
+    alive, plain = _session("dba", True), _session("qa")
+    before = {s: registry.get_session(s) for s in (alive, plain)}
+    time.sleep(0.05)
+    for s in before:
+        message.wait_ready(s)
+    now = registry.get_session(alive)
+    assert now.last_activity_at == before[alive].last_activity_at
+    assert now.lease_expires_at > before[alive].lease_expires_at
+    assert registry.get_session(plain).last_activity_at > before[plain].last_activity_at
+
+
+def test_the_wait_tool_of_the_agent_is_still_activity(db, monkeypatch) -> None:
+    broker = Broker("dba", client=TestClient(app), keepalive=True)
+    broker.connect()
+    monkeypatch.setattr(server_mcp, "broker", broker)
+    before = registry.get_session(broker.session_id).last_activity_at
+    time.sleep(0.05)
+    server_mcp.wait(count=1, timeout=1)
+    assert registry.get_session(broker.session_id).last_activity_at > before

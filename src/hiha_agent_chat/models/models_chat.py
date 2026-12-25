@@ -1,9 +1,6 @@
-# [!!!sqlight models!!!]
 from datetime import datetime
 
-# import engine
 from sqlalchemy import (
-    # type: ignore
     CheckConstraint,
     ForeignKey,
     ForeignKeyConstraint,
@@ -12,7 +9,7 @@ from sqlalchemy import (
     false,
     true,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship  # type: ignore
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from hiha_agent_chat.clock import utcnow
 
@@ -25,15 +22,14 @@ def _in(column: str, enum) -> str:
     return f"{column} IN ({', '.join(repr(m.value) for m in enum)})"
 
 
-# AGENT BLOCK
-# Agent - это абстракция в проекте представляющая специалиста, консультанта, роль
-# AgentSession - это сессия конкретного Агента, которая выполняется
 class Agent(Base):
+    """Роль в проекте: специалист, консультант. Работают её сессии (AgentSession)."""
+
     __tablename__ = "agents"
 
     id: Mapped[str] = mapped_column(primary_key=True)
-    role: Mapped[str]  # роль в проекте, имя агента
-    soul: Mapped[str | None]  # личность-может быть null
+    role: Mapped[str]  # описание роли: чем она занимается
+    soul: Mapped[str | None]  # личность агента, необязательна
 
 
 class AgentSession(Base):
@@ -68,11 +64,8 @@ class AgentSession(Base):
     ended_at: Mapped[datetime | None]
 
 
-# CHAT BLOCK
 class Topic(Base):
-    """
-    Таблица обозначает Тему дискуссии
-    """
+    """Тема: контекст общения. Письмо всегда принадлежит теме; статус и приоритет только у неё."""
 
     __tablename__ = "topics"
     __table_args__ = (
@@ -82,10 +75,10 @@ class Topic(Base):
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    title: Mapped[str]  # имя топика не меняется после создания
+    title: Mapped[str]  # не меняется после создания (триггер)
     opened_by: Mapped[str] = mapped_column(
         ForeignKey("agents.id")
-    )  # роль-автор; только она закрывает топик
+    )  # роль-автор: только она меняет статус и приоритет темы
     status: Mapped[str] = mapped_column(default=TopicStatus.OPEN)
     priority: Mapped[str] = mapped_column(default=TopicPriority.NORMAL)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
