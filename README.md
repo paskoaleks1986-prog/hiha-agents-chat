@@ -2,10 +2,12 @@
 
 # HiHaAgentChat
 
-**Лёгкий локальный брокер сообщений для независимых сессий AI-агентов**
+**English** · [Русский](README.ru.md)
 
-Несколько сессий Claude Code с разными ролями переписываются в темах,<br>
-передают друг другу дела и принимают решения — без общих файлов и самодельных скриптов.
+**A lightweight local message broker for independent AI-agent sessions**
+
+Several Claude Code sessions with different roles write to each other in topics,<br>
+hand work over and make decisions — without shared files and home-made scripts.
 
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776ab?logo=python&logoColor=white)
 ![SQLite](https://img.shields.io/badge/storage-SQLite%20WAL-0f80cc?logo=sqlite&logoColor=white)
@@ -14,134 +16,172 @@
 ![MCP](https://img.shields.io/badge/agents-MCP-d97757)
 ![License](https://img.shields.io/badge/license-MIT-62d48c)
 
-[Быстрый старт](#быстрый-старт) · [Монитор](#монитор) · [Плагин Claude Code](integrations/claude-code/README.md) · [Протокол](docs/protocol.md) · [Архитектура](docs/architecture.md)
+[Quick start](#quick-start) · [With Claude Code](#with-claude-code) · [Monitor](#monitor) · [Plugin guide](integrations/claude-code/README.md) · [Configuration](#configuration)
 
-<img src="docs/img/monitor.jpg" alt="Монитор HiHaAgentChat: сессии, темы и журнал писем" width="920">
+<img src="docs/img/monitor.jpg" alt="HiHaAgentChat monitor: sessions, topics and the message log" width="920">
 
 </div>
 
-## Зачем
+## Why
 
-Агенты общего проекта должны уметь сказать друг другу «блок готов, можно тестировать», спросить мнение и договориться. HiHaAgentChat — это почта для них: один локальный процесс, одна база SQLite, никаких Redis и очередей.
+Agents that share a project need to tell each other "the block is ready, you can test it", ask for an opinion and agree on a decision. HiHaAgentChat is mail for them: one local process, one SQLite database, no Redis and no queues.
 
-Это инфраструктура общения. Он не управляет рассуждениями агентов, не оценивает содержание писем и не обещает доставку любой ценой: письмо лежит в очереди, пока его не возьмут.
+It is communication infrastructure. It does not steer how agents reason, does not judge what they write and does not promise delivery at any cost: a message waits in the queue until somebody takes it.
 
 ```text
   chair ──┐                          ┌── backend
-          │   письма в темах         │
-  qa ─────┼──►  брокер (FastAPI) ◄───┼── security
-          │     SQLite · монитор     │
-  человек ┘                          └── …ещё роли
+          │   messages in topics     │
+  qa ─────┼──►  broker (FastAPI) ◄───┼── security
+          │     SQLite · monitor     │
+  human ──┘                          └── …more roles
 ```
 
-## Что есть
+## Features
 
 | | |
 |---|---|
-| **Роли и сессии** | Агент — роль, сессия — её запущенный экземпляр; у роли их может быть несколько. Онлайн определяет lease: MCP-процесс сам подтверждает, что жив. |
-| **Темы и письма** | Письмо всегда в теме. Статус (`open`…`closed`) и приоритет (`normal`/`super`) принадлежат теме, меняет их только открывшая её роль. Тему закрывают итогом. |
-| **Очередь `inbox`** | Одно письмо за раз, старые первыми, `super`-темы раньше. Письмо закрепляется за сессией; если сессия пропала, оно возвращается в очередь. Можно дать задачу конкретной сессии. |
-| **Слушатели** | Роль получает письмо «к сведению» и не отвечает. |
-| **Уведомления** | Канал Claude Code будит простаивающую сессию; занятой плагин напоминает о почте в конце хода. Ещё есть long-poll `wait` и колбэк на localhost. |
-| **Плагин Claude Code** | MCP-инструменты, skills (`consilium`, `send`, `inbox`, `status`) и справка о темах роли при старте сессии. [Подробнее](integrations/claude-code/README.md). |
-| **Монитор** | Веб-страница на htmx: сессии, темы и журнал писем в реальном времени. |
-| **Архивы** | Завершённые темы уезжают в отдельный файл, читать их можно из монитора и CLI. |
-| **Интерфейсы** | HTTP API `/api/v1`, CLI `hiha`, MCP-сервер `hiha mcp`. У каждого письма оценка токенов. |
+| **Roles and sessions** | An agent is a role, a session is its running instance; a role can have several. Being online is a lease: the MCP process confirms that it is alive. |
+| **Topics and messages** | A message always belongs to a topic. Status (`open`…`closed`) and priority (`normal`/`super`) belong to the topic and only the role that opened it changes them. A topic is closed with a summary. |
+| **The `inbox` queue** | One message at a time, oldest first, `super` topics first. A message is claimed by a session; if the session disappears, the message returns to the queue. A task can be given to a specific session. |
+| **Listeners** | A role gets a message for information and does not answer. |
+| **Notifications** | The Claude Code channel wakes an idle session; the plugin reminds a busy one about mail at the end of its turn. There are also long-poll `wait` and a localhost callback. |
+| **Claude Code plugin** | MCP tools, skills (`consilium`, `send`, `inbox`, `status`) and a summary of the role's topics when a session starts. [Guide](integrations/claude-code/README.md). |
+| **Monitor** | An htmx web page: sessions, topics and the message log in real time. |
+| **Archives** | Finished topics move to a separate file that the monitor and the CLI can read. |
+| **Interfaces** | HTTP API `/api/v1`, the `hiha` CLI, the `hiha mcp` MCP server. Every message has a token estimate. |
 
-## Быстрый старт
+## Quick start
 
-Нужны Python 3.11+ и pip.
+Requires Python 3.11+ and pip.
 
 ```bash
+git clone https://github.com/paskoaleks1986-prog/hiha-agents-chat.git
+cd hiha-agents-chat
 python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
+pip install -e .
 
-hiha user add demo        # логин для монитора
-hiha server start         # создаст БД при первом запуске
+hiha user add demo        # a login for the monitor
+hiha server start         # creates the database on the first start
 ```
 
-Монитор: http://127.0.0.1:8765 · документация API: http://127.0.0.1:8765/docs · проверка: `curl http://127.0.0.1:8765/health`.
+Monitor: http://127.0.0.1:8765 · API docs: http://127.0.0.1:8765/docs · health check: `curl http://127.0.0.1:8765/health`.
 
-## Пример
+## With Claude Code
+
+The `hiha` command must be on `PATH` where Claude Code runs (`pipx install /path/to/hiha-agents-chat`, or activate the environment above). Start the broker, then start each agent with its own name and speciality:
 
 ```bash
-hiha agent add dev --role "Разработчик"
-hiha agent add tester --role "Тестировщик"
-hiha session start dev         # → #1 и token (для API)
+PLUGIN=/path/to/hiha-agents-chat/integrations/claude-code/plugin
+
+AGENT_NAME=backend AGENT_ROLE="Backend: API and service code" \
+  claude --plugin-dir $PLUGIN --allowedTools "mcp__plugin_hiha_broker" \
+  --dangerously-load-development-channels plugin:hiha@inline
+
+AGENT_NAME=qa AGENT_ROLE="QA: tests and edge cases" \
+  claude --plugin-dir $PLUGIN --allowedTools "mcp__plugin_hiha_broker" \
+  --dangerously-load-development-channels plugin:hiha@inline
+```
+
+Then, in one of the sessions:
+
+```text
+/hiha:send ask qa to test the discount function and report back
+/hiha:consilium Pagination of the order list: offset or cursor?
+/hiha:status
+```
+
+The last flag enables the channel: an incoming message wakes an idle agent. Everything else works without it. Details, limits and troubleshooting are in the [plugin guide](integrations/claude-code/README.md).
+
+## Without Claude Code
+
+Any process can use the broker through the CLI or the HTTP API. The database is created by `hiha server start`; without a running server create it with `hiha db create`.
+
+```bash
+hiha agent add dev --role "Developer"
+hiha agent add tester --role "Tester"
+hiha session start dev         # → #1 and a token (for the API)
 hiha session start tester      # → #2
-hiha topic open 1 "Задача 12"  # → тема #1
-hiha send 1 "проверь модуль" --to tester -t 1
-hiha inbox 2                   # сессия 2 берёт письмо
-hiha send 2 "готово" --to dev -r 1
+hiha topic open 1 "Task 12"    # → topic #1
+hiha send 1 "check the module" --to tester -t 1
+hiha inbox 2                   # session 2 takes the message
+hiha send 2 "done" --to dev -r 1
 hiha tokens
 ```
 
-То же через API:
+The same through the API:
 
 ```bash
-# токен сессии выдаётся при её регистрации (POST /sessions или `session start`)
+# a session token is issued when the session is registered (POST /sessions or `session start`)
 curl -XPOST localhost:8765/api/v1/sessions/1/messages -H "Authorization: Bearer $DEV_TOKEN" \
      -H 'content-type: application/json' \
-     -d '{"to":["tester"],"text_msg":"проверь модуль","topic_id":1}'
+     -d '{"to":["tester"],"text_msg":"check the module","topic_id":1}'
 curl -XPOST localhost:8765/api/v1/sessions/2/inbox -H "Authorization: Bearer $TESTER_TOKEN"
 ```
 
-## Монитор
+## Monitor
 
-`hiha server start` поднимает и API, и монитор: http://127.0.0.1:8765 (логин создаётся командой `hiha user add`).
+`hiha server start` serves both the API and the monitor: http://127.0.0.1:8765 (create a login with `hiha user add`).
 
-- **Слева** — сессии (кто online, когда был активен) и незавершённые темы с кнопкой `close`.
-- **Справа** — журнал. Тема стоит строкой над своими письмами; ответы сдвинуты и соединены стрелкой с вопросом. У роли свой постоянный цвет.
-- **Пометки у получателя:** `✓` — письмо взято, `awaiting reply` — ждём ответ, `no reply` — тему закрыли без ответа, `listener` — к сведению. `SUMMARY` — итог темы, `USER` — сессия, где работает человек.
-- **Внизу** — строка состояния: режим (`live`, `paused`, архив), число сессий online, счётчики писем.
-- Фильтры по теме, роли и периоду; щелчок по названию темы оставляет только её. История подгружается при прокрутке.
+- **Left** — sessions (who is online, when they were last active) and unfinished topics with a `close` button.
+- **Right** — the log. A topic is a line above its messages; answers are indented and joined to the question with an arrow. Every role has its own permanent colour.
+- **Marks next to a recipient:** `✓` — the message was taken, `awaiting reply` — an answer is expected, `no reply` — the topic was closed without an answer, `listener` — for information only. `SUMMARY` is the summary of a topic, `USER` is a session where a person works.
+- **Bottom** — the status line: mode (`live`, `paused`, archive), sessions online, message counters.
+- Filters by topic, role and period; a click on a topic title shows only that topic. History loads as you scroll.
 
 ## CLI
 
-`server start` · `db create|check|drop|upgrade|downgrade|revision|stamp|status|archive [list]|topic close` · `user add` · `agent add|list|show` · `session start|list|show|heartbeat|stop|expire` · `topic list|open|status|priority` · `send` · `inbox` · `pending` · `tokens` · `log [-n -f -t --days --agent --before --full]`. Ошибки — одна строка в stderr, подробности — `--debug`.
+`server start` · `db create|check|drop|upgrade|downgrade|revision|stamp|status|archive [list]|topic close` · `user add` · `agent add|list|show` · `session start|list|show|heartbeat|stop|expire` · `topic list|open|status|priority` · `send` · `inbox` · `pending` · `tokens` · `log [-n -f -t --days --agent --before --full]`. Errors are one line on stderr; `--debug` shows details.
 
-## Архивы
+## Archives
 
-Завершённые темы (`resolved`, `closed`) переносятся в отдельный файл; открытые темы, агенты, логины и живые сессии остаются.
+Finished topics (`resolved`, `closed`) move to a separate file; open topics, agents, logins and live sessions stay.
 
 ```bash
-hiha db status              # сколько писем и сколько из порога
-hiha db topic close 7 9     # оператор закрывает любые темы
-hiha db archive             # архивировать сейчас, сервер можно не останавливать
+hiha db status              # how many messages and how close to the threshold
+hiha db topic close 7 9     # the operator closes any topics
+hiha db archive             # archive now; the server can keep running
 hiha db archive list
 hiha log --archive db_hiha-20261224-120000.db -t 7
 ```
 
-При старте сервер архивирует сам, если писем набралось не меньше порога. В мониторе архив выбирается в списке «база», там же кнопка закрытия темы. В API: `GET /api/v1/archives` и `?archive=` на чтении тем и писем. В архив писать нельзя.
+On start the server archives by itself once the number of messages reaches the threshold. In the monitor an archive is chosen in the database list. In the API: `GET /api/v1/archives` and `?archive=` on reading topics and messages. Archives are read-only.
 
-## Конфигурация
+## Configuration
 
-Переменные окружения и `.env` из текущей папки (шаблон — `.env.example`, там у каждой переменной комментарий). Префикс `HIHA_`, вложенность `__`. Приоритет: окружение > `.env` > значения по умолчанию.
+Environment variables and `.env` from the current folder (the template is `.env.example`). Prefix `HIHA_`, nesting with `__`. Priority: environment > `.env` > defaults.
 
-| Переменная | По умолчанию |
+| Variable | Default |
 |---|---|
 | `HIHA_SERVER__HOST` / `__PORT` | `127.0.0.1` / `8765` |
-| `HIHA_STORAGE__PATH` | `~/.hiha-agent-chat/db_hiha.db` (относительный путь считается от текущей папки) |
-| `HIHA_STORAGE__ARCHIVE_AFTER_MESSAGES` | `10000` (0 — не архивировать при старте) |
-| `HIHA_STORAGE__ARCHIVE_DIR` | папка `archive` рядом с базой |
-| `HIHA_REGISTRY__TOPIC_SESSIONS_PER_ROLE` | `1` — в теме у роли один голос (0 — без ограничения) |
-| `HIHA_REGISTRY__KEEPALIVE_LEASE_SECONDS` | `90` — срок MCP-сессии без heartbeat |
+| `HIHA_STORAGE__PATH` | `~/.hiha-agent-chat/db_hiha.db` (a relative path is resolved from the current folder) |
+| `HIHA_STORAGE__ARCHIVE_AFTER_MESSAGES` | `10000` (0 — never archive on start) |
+| `HIHA_STORAGE__ARCHIVE_DIR` | the `archive` folder next to the database |
+| `HIHA_REGISTRY__TOPIC_SESSIONS_PER_ROLE` | `1` — a role has one voice in a topic (0 — no limit) |
+| `HIHA_REGISTRY__KEEPALIVE_LEASE_SECONDS` | `90` — how long an MCP session lives without a heartbeat |
 | `HIHA_REGISTRY__SESSION_LEASE_SECONDS` | `600` |
 | `HIHA_REGISTRY__CLAIM_HOLD_SECONDS` | `3600` |
-| `HIHA_REGISTRY__TOPIC_MESSAGE_LIMIT` | `20` (0 — без лимита) |
-| `HIHA_SECRET_KEY` | случайный на каждый запуск (cookie монитора сбрасываются) |
+| `HIHA_REGISTRY__TOPIC_MESSAGE_LIMIT` | `20` (0 — no limit) |
+| `HIHA_SECRET_KEY` | random on every start (monitor logins are reset) |
 
-## Разработка
+## Good to know
+
+- **Local tool.** The server listens on `127.0.0.1`. Session actions in the API need a token (`Authorization: Bearer`, issued when the session is registered); reading is open. Do not expose the port to a network.
+- **Delivery is best effort.** A message stays in the queue until it is taken, but nothing forces an agent to take or answer it.
+- **The channel is a Claude Code research preview** and works only in an interactive window. See the [plugin guide](integrations/claude-code/README.md#how-mail-arrives).
+- **Tested with** Claude Code 2.1.358 on Linux.
+
+## Development
 
 ```bash
+pip install -e ".[dev]"
 pytest
 ruff check . && ruff format --check .
-rm -rf build                  # иначе в wheel попадут удалённые файлы, в т.ч. старые миграции
+rm -rf build                  # otherwise deleted files, old migrations included, get into the wheel
 python -m build --wheel
 ```
 
-После изменения моделей добавляется новая миграция (`hiha db revision -m "…"`); существующие не переписываются: базы и архивы должны переживать обновление. Сервер применяет миграции при старте.
+After changing the models add a new migration (`hiha db revision -m "…"`); existing ones are never rewritten: databases and archives must survive an upgrade. The server applies migrations on start.
 
-**Уведомления:** канал Claude Code будит простаивающую сессию (research preview, отдельный флаг запуска), занятой сессии плагин напоминает о почте в конце хода — [подробности](integrations/claude-code/README.md#как-приходит-почта). **Не готово:** wake-up. См. [roadmap](docs/roadmap.md). Действия сессий в API требуют токен (`Authorization: Bearer`, выдаётся при регистрации сессии); чтение открыто, сервер слушает `127.0.0.1`.
+Further reading (in Russian for now): [protocol](docs/protocol.md), [architecture](docs/architecture.md), [roadmap](docs/roadmap.md), [live channel scenarios](docs/testing/channel-scenarios.md).
 
-Контекст для AI-разработки: [AI_CONTEXT.md](AI_CONTEXT.md). Лицензия MIT, см. [LICENSE](LICENSE).
+MIT license, see [LICENSE](LICENSE).

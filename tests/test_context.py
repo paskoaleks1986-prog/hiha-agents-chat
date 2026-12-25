@@ -58,6 +58,7 @@ def test_sender_recipient_listener_and_opener_see_the_topic(db) -> None:
         "online_sessions": 1,
         "topics_total": 0,
         "topics": [],
+        "fyi": [],
     }
 
 

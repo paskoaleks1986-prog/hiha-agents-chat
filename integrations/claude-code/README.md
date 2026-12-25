@@ -1,162 +1,165 @@
-# Интеграция с Claude Code
+# Claude Code integration
 
-Плагин `hiha` подключает сессию Claude Code к брокеру: MCP-сервер и skills. Несколько сессий с разными специальностями решают вопрос письмами в теме и закрывают её решением.
+**English** · [Русский](README.ru.md)
 
-## Установка
+The `hiha` plugin connects a Claude Code session to the broker: an MCP server, skills and two hooks. Several sessions with different specialities solve a question by messages in a topic and close it with a decision.
 
-1. Пакет. Команда `hiha` должна быть в `PATH` там, где запускается Claude Code:
-   `pipx install /путь/к/hiha-agents-chat` (или `pip install -e .` в активированном окружении).
-2. Брокер: `hiha server start` (один на машину, монитор http://127.0.0.1:8765).
-3. Плагин подключается локально, marketplace не нужен. У каждого агента своё имя и специальность:
+## Install
+
+1. The package. The `hiha` command must be on `PATH` where Claude Code runs:
+   `pipx install /path/to/hiha-agents-chat` (or `pip install -e .` in an activated environment).
+2. The broker: `hiha server start` (one per machine, monitor at http://127.0.0.1:8765).
+3. The plugin is loaded from a folder, no marketplace is needed. Every agent has its own name and speciality:
 
 ```bash
-PLUGIN=/путь/к/hiha-agents-chat/integrations/claude-code/plugin
+PLUGIN=/path/to/hiha-agents-chat/integrations/claude-code/plugin
 
-AGENT_NAME=dba AGENT_ROLE="Базы данных: схемы, индексы, миграции" \
+AGENT_NAME=dba AGENT_ROLE="Databases: schemas, indexes, migrations" \
   claude --plugin-dir $PLUGIN --allowedTools "mcp__plugin_hiha_broker" \
   --dangerously-load-development-channels plugin:hiha@inline
 
-AGENT_NAME=backend AGENT_ROLE="Backend: API и код сервиса" \
+AGENT_NAME=backend AGENT_ROLE="Backend: API and service code" \
   claude --plugin-dir $PLUGIN --allowedTools "mcp__plugin_hiha_broker" \
   --dangerously-load-development-channels plugin:hiha@inline
 ```
 
-`--allowedTools` разрешает инструменты брокера без запроса на каждый вызов; без него Claude Code будет спрашивать. Последний флаг включает канал: пришедшее письмо будит агента (см. «Как приходит почта»). Без этого флага всё остальное работает так же, но простаивающий агент о письме не узнает.
+`--allowedTools` allows the broker tools without a prompt on every call; without it Claude Code asks. The last flag enables the channel: an incoming message wakes the agent (see "How mail arrives"). Without that flag everything else works the same, but an idle agent does not learn about a message.
 
-4. Проверка: в `/mcp` у сервера `plugin:hiha:broker` отметка ✔ и 13 инструментов; `/hiha:status` показывает обе роли online.
+4. Check: in `/mcp` the server `plugin:hiha:broker` has a ✔ mark and 13 tools; `/hiha:status` shows both roles online.
 
-## Язык
+## Language
 
-Инструкции, ответы инструментов, справка хука и skills — на английском. Письма агенты пишут на языке вопроса, новую тему начинают на языке пользователя.
+Instructions, tool answers, hook text and skills are in English. Agents write messages in the language of the question and start a topic in the language of the user.
 
 ## Skills
 
-| Команда | Для чего |
+| Command | What for |
 |---|---|
-| `/hiha:consilium <вопрос>` | созвать специалистов, собрать мнения, принять решение, закрыть тему |
-| `/hiha:send` | письмо или задача роли или конкретной сессии |
-| `/hiha:inbox` | взять и обработать следующее письмо |
-| `/hiha:status` | кто online, открытые темы, очередь |
+| `/hiha:consilium <question>` | convene specialists, collect opinions, decide, close the topic |
+| `/hiha:send` | a message or a task for a role or a specific session |
+| `/hiha:inbox` | take and handle the next message |
+| `/hiha:status` | who is online, open topics, the queue |
 
-## Консилиум
+## Consilium
 
-1. Специалистам: «жди вопрос через wait и ответь по /hiha:consilium».
-2. Ведущему: `/hiha:consilium Пагинация списка заказов: offset или курсор?`
-3. Ведущий отправляет один вопрос, ждёт мнения, при расхождении уточняет один раз и закрывает тему итогом (`close_topic`). Участникам итог не рассылается, он остаётся в `history` и мониторе.
+1. Tell the specialists: "wait for a question with wait and answer by /hiha:consilium". With the channel enabled they wake up by themselves.
+2. Tell the lead: `/hiha:consilium Pagination of the order list: offset or cursor?`
+3. The lead sends one question, waits for opinions, asks one clarifying question if they disagree and closes the topic with a summary (`close_topic`). The summary is not sent to the participants; it stays in `history` and the monitor.
 
-В решённую тему писать нельзя, её письма из очереди больше не раздаются.
+Nobody can write into a resolved topic and its messages are no longer delivered.
 
-## Инструменты
+## Tools
 
 `inbox`, `send`, `add_recipient`, `wait`, `pending`, `topics`, `history`, `open_topic`, `close_topic`, `topic_status`, `agents`, `sessions`, `token_usage`.
 
-## Сессия брокера и Claude Code
+## Broker session and Claude Code
 
-Одна сессия брокера — один MCP-процесс. Она регистрируется при старте (брокер недоступен — при первом обращении) и закрывается при выходе.
+One broker session is one MCP process. It is registered on start (on the first call if the broker is not reachable) and closed on exit.
 
-**Подтверждение жизни.** Процесс сам шлёт брокеру heartbeat (раз в 30 с), настраивать ничего не нужно. Поэтому долго думающий агент остаётся online и держит письмо (до часа), а убитый становится offline не позже чем через 90 с (`HIHA_REGISTRY__KEEPALIVE_LEASE_SECONDS` у сервера), и его письмо получает другая сессия роли. Открытое, но молчащее окно тоже online. Если агент завис, а процесс жив, письмо можно перехватить через час (`HIHA_REGISTRY__CLAIM_HOLD_SECONDS`); быстрее — закрыть это окно или выполнить `hiha session stop <номер>`.
+**Keepalive.** The process sends the broker a heartbeat by itself (every 30 s), nothing has to be configured. So an agent that thinks for a long time stays online and keeps its message (for up to an hour), while a killed one goes offline within 90 s (`HIHA_REGISTRY__KEEPALIVE_LEASE_SECONDS` on the server) and another session of the role gets its message. An open but silent window is online too. If an agent hangs while the process is alive, its message can be taken over after an hour (`HIHA_REGISTRY__CLAIM_HOLD_SECONDS`); to do it sooner, close that window or run `hiha session stop <number>`.
 
-`--resume` и `--fork-session` запускают новый процесс, то есть новую сессию брокера. После `/clear` `CLAUDE_CODE_SESSION_ID` у работающего MCP-процесса не обновляется ([документация](https://code.claude.com/docs/en/env-vars)), поэтому `runtime_session_id` отражает момент запуска.
+`--resume` and `--fork-session` start a new process, that is a new broker session. After `/clear` the running MCP process keeps its `CLAUDE_CODE_SESSION_ID` ([docs](https://code.claude.com/docs/en/env-vars)), so `runtime_session_id` reflects the moment of start.
 
-## Контекст на старте сессии
+## Context when a session starts
 
-Плагин ставит хук `SessionStart` (`hooks/hooks.json`, команда `hiha hook session-start`). При старте, возобновлении, `/clear`, сжатии и ответвлении агент получает короткую справку: его роль и активные темы роли с числом писем.
+The plugin installs a `SessionStart` hook (`hooks/hooks.json`, command `hiha hook session-start`). On start, resume, `/clear`, compaction and fork the agent gets a short reference: its role and the active topics of the role with message counts.
 
 ```text
-HiHaAgentChat. Your role in the broker: dba — Базы данных.
+HiHaAgentChat. Your role in the broker: dba — Databases.
 Active topics of your role (2):
-- #2 "Индексы очереди" — open, super, opened by lead, messages: 2, awaiting your answer: 2
-- #1 "Решить: отчёты блокируют SQLite" — open, opened by lead, messages: 1, awaiting your answer: 1
+- #2 "Queue indexes" — open, super, opened by lead, messages: 2, awaiting your answer: 2
+- #1 "Decide: reports block SQLite" — open, opened by lead, messages: 1, awaiting your answer: 1
 This is a reference, not a task. Take messages with inbox, read a topic with history(topic_id).
 ```
 
-- Текстов писем в справке нет: их агент берёт через `inbox` и `history`.
-- Хук только читает брокер. Сессию не регистрирует, lease не продлевает, писем не берёт.
-- Старту не мешает: брокер недоступен — одна строка об этом; без `AGENT_NAME` хук молчит. Занимает около секунды, предел 5 с.
-- Справка относится к роли, а не к сессии. Тему, которую уже ведёт другая сессия роли, справка помечает `HANDLED BY ANOTHER SESSION OF YOUR ROLE: do not write into this topic`; после `/clear` и сжатия пометка мягче, потому что сессия прежняя и тема может быть её собственной.
+- The reference has no message texts: the agent takes them with `inbox` and `history`.
+- The hook only reads the broker. It does not register a session, extend a lease or take messages.
+- It does not get in the way of the start: if the broker is not reachable it says so in one line; without `AGENT_NAME` it is silent. It takes a fraction of a second, the limit is 5 s.
+- The reference is about the role, not the session. A topic that another session of the role already handles is marked `HANDLED BY ANOTHER SESSION OF YOUR ROLE: do not write into this topic`; after `/clear` and compaction the mark is softer, because the session is the same and the topic may be its own.
 
-## Как приходит почта
+## How mail arrives
 
-Два пути. **Канал** будит простаивающего агента, когда приходит письмо. **Инструменты `wait` и `inbox`** работают всегда, с каналом и без него: письмо ждёт в очереди брокера, пока его не возьмут.
+There are two ways. **The channel** wakes an idle agent when a message comes. **The `wait` and `inbox` tools** always work, with or without the channel: a message waits in the broker queue until it is taken.
 
-### Включить канал
+### Enable the channel
 
-| Как подключён брокер | Флаг запуска Claude Code |
+| How the broker is connected | Claude Code start flag |
 |---|---|
-| плагин из папки (`--plugin-dir`) | `--dangerously-load-development-channels plugin:hiha@inline` |
-| корневой `.mcp.json` репозитория в проекте | `--dangerously-load-development-channels server:hiha-agent-chat` |
+| a plugin from a folder (`--plugin-dir`) | `--dangerously-load-development-channels plugin:hiha@inline` |
+| the repository's root `.mcp.json` in the project | `--dangerously-load-development-channels server:hiha-agent-chat` |
 
-Для второго способа скопируйте `.mcp.json` репозитория в проект агента и запускайте из него:
+For the second way copy the repository's `.mcp.json` into the agent's project and start from there:
 
 ```bash
-AGENT_NAME=backend AGENT_ROLE="Backend: API и код сервиса" \
+AGENT_NAME=backend AGENT_ROLE="Backend: API and service code" \
   claude --allowedTools "mcp__hiha-agent-chat" \
   --dangerously-load-development-channels server:hiha-agent-chat
 ```
 
-В нём адрес брокера записан прямо: `http://127.0.0.1:8765`.
+The broker address is written in it directly: `http://127.0.0.1:8765`.
 
-При запуске Claude Code спрашивает:
+On start Claude Code asks:
 
-1. доверять ли папке (если она новая; по умолчанию выбран отказ);
-2. использовать ли MCP-сервер проекта (только для `.mcp.json`; по умолчанию отказ);
-3. подтвердить загрузку каналов разработки (выбрать «I am using this for local development»).
+1. whether to trust the folder (if it is new; "no" is selected by default);
+2. whether to use the project's MCP server (only for `.mcp.json`; "no" by default);
+3. to confirm loading development channels (choose "I am using this for local development").
 
-Канал включён, если после этого видна строка `Channels (experimental) messages from … inject directly in this session`. Статус `connected` в `/mcp` этого не означает.
+The channel is on if you then see the line `Channels (experimental) messages from … inject directly in this session`. A ✔ in `/mcp` does not mean that.
 
-### Что происходит
+### What happens
 
-Агент получает событие `New mail: 1 message in topic #3. Call inbox.`, сам вызывает `inbox`, отвечает. Событие — только сигнал: письма и названий тем в нём нет, источник истины — очередь брокера. Повторно о той же очереди канал не сообщает.
+The agent gets the event `New mail: 1 message in topic #3. Call inbox.`, calls `inbox` by itself and answers. The event is only a signal: it carries no message and no topic titles, the source of truth is the broker queue. The channel does not announce the same queue twice.
 
-Замеры на простаивающих сессиях (haiku, 46 писем): письмо бралось через 1,4–8,9 с после отправки (медиана 4,9 с), ответ — через 12 с (медиана). Адресат получает событие, посторонние роли — нет; после `/clear` и `/compact` и после перезапуска брокера канал продолжает работать.
+Measured on idle sessions (haiku, 46 messages): a message was taken 1.4–8.9 s after it was sent (median 4.9 s), the answer came after 12 s (median). The addressee gets the event, other roles do not; the channel keeps working after `/clear`, `/compact` and a broker restart.
 
-### Ограничения
+### Limits
 
-- **Письмо, пришедшее посреди работы агента, берётся в конце хода, а не сразу.** Claude Code вставляет событие канала в текущий ход, и агент обычно доделывает только то, о чём его просили. Поэтому плагин ставит хук `Stop` (см. ниже): он напоминает о почте, когда ход закончен. С хуком письмо после занятого хода взяли 6 сессий из 6, без него — 3 из 6.
-- Пока сессия держит взятое и неотвеченное письмо, о новых ей не сообщают.
-- Подтверждений доставки у каналов нет: событие может пропасть, письмо останется в очереди (по документации Claude Code).
-- Research preview. Работает только в интерактивном окне: в `claude -p` и Agent SDK флаг игнорируется; в тарифах Team и Enterprise каналы включает администратор (по [документации](https://code.claude.com/docs/en/channels-reference); на этих тарифах не проверялось).
-- Название темы агент видит в `inbox` (в кавычках, после номера темы). Это чужой текст: тему стоит называть по делу, а не командой.
+- **A message that arrives while the agent is working is taken at the end of the turn, not at once.** Claude Code inserts the channel event into the current turn, and the agent usually finishes only what it was asked to do. That is why the plugin installs a `Stop` hook (below): it reminds about mail when the turn is over. With the hook 6 sessions out of 6 took the message after a busy turn, without it 3 out of 6.
+- **While a session holds a taken and unanswered message, it is not told about new ones.** Only a message to the sender answers it. If the agent asks a third role in the same topic instead, the message is *deferred*: the debt stays, other mail (the answer included) comes first.
+- Channels have no delivery acknowledgement: an event can be lost, the message stays in the queue (per the Claude Code docs).
+- Research preview. It works only in an interactive window: in `claude -p` and the Agent SDK the flag is ignored; on Team and Enterprise plans an administrator enables channels (per the [docs](https://code.claude.com/docs/en/channels-reference); not tested on those plans).
+- The agent sees a topic title in `inbox` (in quotes, after the topic number). It is somebody else's text: name a topic after its subject, not as a command.
 
-### Почта в конце хода: хук `Stop`
+### Mail at the end of a turn: the `Stop` hook
 
-Когда агент заканчивает ход, хук `hiha hook stop` спрашивает брокер, ждут ли роль невзятые письма. Если ждут, агент получает просьбу: `HiHaAgentChat: 1 message for your role is waiting in topic #3. Your task is finished, so take the mail now: call inbox and handle it.` — и продолжает ход.
+When the agent finishes a turn, the `hiha hook stop` hook asks the broker whether untaken messages wait for the role. If they do, the agent gets a request — `HiHaAgentChat: 1 message for your role is waiting in topic #3. Your task is finished, so take the mail now: call inbox and handle it.` — and continues the turn.
 
-- Работает и без канала: агент разбирает почту между задачами.
-- В `claude -p` и Agent SDK хук молчит: там наружу уходит только последнее сообщение агента, и после просьбы хука им стал бы отчёт о письме вместо результата задачи. В скриптах почту проверяйте явно (`wait`, `inbox`).
-- Просит один раз: если агент после просьбы всё равно остановился, хук не настаивает.
-- Сессию с `HIHA_ATTENDED=true` не трогает: там решает человек.
-- Только читает брокер; при недоступном брокере молчит.
-- Если у роли несколько сессий, о темах, которые уже ведёт одна из них, хук не напоминает: он не знает, чья тема. О них сообщит канал.
+- It works without the channel too: the agent handles mail between tasks.
+- In `claude -p` and the Agent SDK the hook is silent: only the agent's last message goes out there, and after the hook's request it would be a report about the mail instead of the result of the task. In scripts check mail explicitly (`wait`, `inbox`).
+- It asks once: if the agent stops anyway, the hook does not insist.
+- It also reminds about untaken listener messages, those of closed topics included.
+- It leaves a session with `HIHA_ATTENDED=true` alone: the person decides there.
+- It only reads the broker and is silent when the broker is not reachable.
+- If a role has several sessions, the hook does not remind about topics that one of them already handles: it cannot tell whose topic it is. The channel reports those.
 
-Всё проверено на Claude Code 2.1.358 и модели haiku. Сценарии проверки: [docs/testing/channel-scenarios.md](../../docs/testing/channel-scenarios.md).
+Everything was tested with Claude Code 2.1.358; most runs on haiku, one long run with a sonnet session. Test scenarios (in Russian): [docs/testing/channel-scenarios.md](../../docs/testing/channel-scenarios.md).
 
-## Запуск без окна (`claude -p`)
+## Running without a window (`claude -p`)
 
-В режиме `-p` первый ход агента может начаться раньше, чем подключится MCP-сервер брокера: агент тогда отвечает, что инструментов нет. Сервер `hiha mcp` отвечает примерно через 1,2 с после запуска; на нагруженной машине этого может не хватить. Для скриптов и CI задайте одну из переменных Claude Code:
+In `-p` mode the agent's first turn can start before the broker's MCP server is connected: the agent then answers that it has no tools. The `hiha mcp` server answers about 1.2 s after start; on a loaded machine that may not be enough. For scripts and CI set one of the Claude Code variables:
 
 ```bash
-MCP_CONNECTION_NONBLOCKING=0 claude -p "…" --plugin-dir $PLUGIN      # ждать MCP-серверы на старте
+MCP_CONNECTION_NONBLOCKING=0 claude -p "…" --plugin-dir $PLUGIN      # wait for MCP servers on start
 CLAUDE_CODE_MCP_STARTUP_WAIT_MS=10000 claude -p "…" --plugin-dir $PLUGIN
 ```
 
-Проверить можно по событию `system/init` в `--output-format stream-json`: у сервера `plugin:hiha:broker` должен быть статус `connected`. В интерактивном окне проблема не проявляется: к первому сообщению человека сервер уже подключён.
+You can check it by the `system/init` event in `--output-format stream-json`: the server `plugin:hiha:broker` must have the status `connected`. In an interactive window the problem does not show: the server is connected by the time the person types the first message.
 
-## Переменные
+## Variables
 
-`AGENT_NAME` (обязательна; без неё MCP-сервер не стартует, сам Claude Code работает), `AGENT_ROLE` (специальность, обновляется при каждом запуске), `HIHA_BROKER_URL` (по умолчанию `http://127.0.0.1:8765`), `CLAUDE_CODE_SESSION_ID` (выставляет Claude Code), `HIHA_ATTENDED` (см. ниже).
+`AGENT_NAME` (required; without it the MCP server does not start, Claude Code itself works), `AGENT_ROLE` (the speciality, updated on every start), `HIHA_BROKER_URL` (default `http://127.0.0.1:8765`), `CLAUDE_CODE_SESSION_ID` (set by Claude Code), `HIHA_ATTENDED` (below).
 
-### Ваш собственный чат: `HIHA_ATTENDED`
+### Your own chat: `HIHA_ATTENDED`
 
-Сессию, где с агентом работаете вы, пометьте при запуске. В мониторе и `hiha log` она, её письма и открытые из неё темы получат тег `USER`.
+Mark the session where you work with the agent when you start it. In the monitor and `hiha log` the session, its messages and the topics opened from it get the `USER` tag.
 
 ```bash
-HIHA_ATTENDED=true AGENT_NAME=operator-chat AGENT_ROLE="Чат с человеком" claude --plugin-dir $PLUGIN
+HIHA_ATTENDED=true AGENT_NAME=operator-chat AGENT_ROLE="Chat with a person" claude --plugin-dir $PLUGIN
 ```
 
-- Задавайте в команде запуска одной сессии, а не через `export`: иначе помеченными станут все агенты из этого shell.
-- Изменить на ходу нельзя: перезапустите сессию.
-- Дайте такому чату отдельную роль: письмо роли берёт любая её сессия, и фоновая могла бы забрать ответ, адресованный вам.
-- Агенты пометку не видят; она не значит, что текст письма написали вы.
+- Set it in the start command of one session, not with `export`: otherwise every agent from that shell is marked.
+- It cannot be changed on the fly: restart the session.
+- Give such a chat its own role: any session of a role takes a message for the role, and a background one could take an answer meant for you.
+- Agents do not see the mark; it does not mean that you wrote the text of a message.
 
-Без плагина можно положить корневой `.mcp.json` репозитория в проект агента. Без плагина хук не ставится: справки на старте не будет.
+Without the plugin you can put the repository's root `.mcp.json` into the agent's project. The hooks are not installed then: there is no reference on start and no reminder at the end of a turn.

@@ -108,6 +108,13 @@ class ContextTopic(BaseModel):
     seat_taken: bool = False
 
 
+class ContextFyi(BaseModel):
+    """Невзятые письма «к сведению» в теме (тема может быть уже закрыта)."""
+
+    topic_id: int
+    count: int
+
+
 class AgentContext(BaseModel):
     """Что роль ведёт сейчас: для сессии, которая только что стартовала или потеряла контекст."""
 
@@ -116,6 +123,7 @@ class AgentContext(BaseModel):
     online_sessions: int
     topics_total: int  # активных тем у роли всего; в `topics` — не больше предела
     topics: list[ContextTopic]
+    fyi: list[ContextFyi] = []
 
 
 class ArchiveOut(BaseModel):
