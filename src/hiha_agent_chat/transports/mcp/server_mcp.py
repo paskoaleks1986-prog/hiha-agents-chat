@@ -26,6 +26,7 @@ def instructions(name: str | None, role: str | None) -> str:
         "topics. This is a working consilium, not a chat: write only what moves the topic to a "
         "decision; do not send thanks, acknowledgements or retellings of what others said. "
         "inbox gives one message at a time and repeats it until you answer (send with reply_to). "
+        "An answer to your own message is not repeated: read it and go on. "
         "A request is answered only by a message to the one who asked. If you need to ask someone "
         "else first, ask in the same topic: the request stays yours and comes back later. "
         "If you opened the topic and the answers have arrived, do not reply out of politeness: "

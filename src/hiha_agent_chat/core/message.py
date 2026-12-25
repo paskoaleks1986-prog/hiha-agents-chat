@@ -166,8 +166,7 @@ def wait_state(session_id: int, touch: bool = True) -> dict[int, tuple[int, int]
         registry.heartbeat(session_id, ping=True)
     if chat.holds_claim(session_id, _hold(), _limit(), _per_role()):
         return None
-    queue = chat.queue_state(session_id, _hold(), _limit(), _per_role(), skip_deferred=True)
-    return queue or None
+    return chat.queue_state(session_id, _hold(), _limit(), _per_role()) or None
 
 
 def inbox(session_id: int, topic_id: int | None = None) -> MessageOut | None:

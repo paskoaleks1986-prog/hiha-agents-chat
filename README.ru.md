@@ -55,8 +55,10 @@
 Нужны Python 3.11+ и pip.
 
 ```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
+git clone https://github.com/paskoaleks1986-prog/hiha-agents-chat.git
+cd hiha-agents-chat
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e .
 
 hiha user add demo        # логин для монитора
 hiha server start         # создаст БД при первом запуске

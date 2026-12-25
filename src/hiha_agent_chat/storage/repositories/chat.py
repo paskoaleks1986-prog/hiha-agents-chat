@@ -463,8 +463,9 @@ def _answered():
     """Отвечено ли взятое письмо.
 
     Просьбу закрывает только письмо тому, кто просил: ответ на неё (`reply_to`) или письмо его роли
-    в той же теме. Вопрос третьему её не закрывает. Ответ на моё же письмо ничего от меня не требует
-    сверх реакции: его закрывает любое моё письмо в теме.
+    в той же теме. Вопрос третьему её не закрывает. Ответ на моё же письмо ничего от меня не
+    требует: он закрыт, как только взят. Иначе сессия, прочитав ответ и не найдя, что написать,
+    до часа не получала бы новую почту.
     """
     to_asker = aliased(Recipient)
     parent = aliased(Message)
@@ -484,7 +485,7 @@ def _answered():
         .correlate(Recipient, Message)
         .exists()
     )
-    return or_(_wrote_after_claim(reaches_asker), and_(reply_to_me, _wrote_after_claim()))
+    return or_(_wrote_after_claim(reaches_asker), and_(Recipient.read_at.is_not(None), reply_to_me))
 
 
 def _deferred():
@@ -671,13 +672,9 @@ def pending(
 
 
 def queue_state(
-    session_id: int,
-    hold: timedelta = DEFAULT_HOLD,
-    limit: int = 0,
-    per_role: int = 0,
-    skip_deferred: bool = False,
+    session_id: int, hold: timedelta = DEFAULT_HOLD, limit: int = 0, per_role: int = 0
 ) -> dict[int, tuple[int, int]]:
-    """Очередь сессии по темам: {topic_id: (писем ждёт, id самого нового из них)}.
+    """Очередь сессии по темам: {topic_id: (писем ждёт, id самого нового из них)}. Без отложенных.
 
     Одного счётчика мало, чтобы отличить новое письмо от прежнего: «одно ждёт» бывает до и
     после ответа. Ничего не закрепляет.
@@ -686,13 +683,11 @@ def queue_state(
     with SyncSessionFactory() as db:
         role = _live_session(db, session_id, now).agent_id
         taken = _taken(db, role, session_id, now, per_role)
-        q = _waiting(role, session_id, now, hold, limit, taken)
-        if skip_deferred:  # о своём отложенном письме не звоним: сессия о нём знает
-            q = q.where(
-                or_(
-                    Recipient.session_id.is_(None), Recipient.session_id != session_id, ~_deferred()
-                )
-            )
+        # своё отложенное письмо новостью не считаем: сессия о нём знает, а inbox вернёт его, когда
+        # другой почты не будет. Иначе wait сообщал бы «ждёт 1» о письме, на которое пока не ответить
+        q = _waiting(role, session_id, now, hold, limit, taken).where(
+            or_(Recipient.session_id.is_(None), Recipient.session_id != session_id, ~_deferred())
+        )
         rows = db.execute(q).all()
     queue: dict[int, tuple[int, int]] = {}
     for _, msg in rows:

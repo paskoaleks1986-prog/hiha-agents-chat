@@ -28,9 +28,10 @@ def _stop_topics(role: str) -> list[tuple[int, int]]:
 
 def test_asking_a_third_role_keeps_the_task(db) -> None:
     _, dba, _, topic, task, _ = _delegation()
-    assert message.pending(dba) == {topic: 1}  # долг виден
-    assert message.wait_ready(dba) is None  # о своём отложенном не звоним
-    assert message.inbox(dba).id == task  # и напоминаем, когда больше нечего
+    assert message.pending(dba) == {} and message.wait_ready(dba) is None  # новостью не считается
+    assert (
+        message.inbox(dba).id == task
+    )  # но остаётся за сессией: inbox вернёт, когда больше нечего
 
 
 def test_answer_from_the_third_role_comes_before_the_deferred_task(db) -> None:
@@ -86,3 +87,33 @@ def test_fyi_survives_closing_the_topic(db) -> None:
     assert message.wait_ready(dba) == {topic: 1}
     assert message.inbox(dba).id == fyi
     assert message.inbox(dba) is None and _stop_topics("dba") == []  # сам итог не приходит
+
+
+def test_an_answer_to_my_letter_is_read_once_and_holds_nothing(db) -> None:
+    """Прочитав ответ, сессия не обязана писать в тему, чтобы получать почту дальше."""
+    lead, dba, _ = _session("lead"), _session("dba"), _session("sec")
+    topic = message.open_topic(lead, "t")
+    question = message.send(lead, ["dba"], "вопрос", topic_id=topic)
+    message.inbox(dba)
+    answer = message.send(dba, ["lead"], "ответ", reply_to=question)
+    assert message.wait_ready(lead) == {topic: 1}
+    assert message.inbox(lead).id == answer
+    assert message.inbox(lead) is None and message.pending(lead) == {}  # не повторяется
+    other = message.open_topic(dba, "срочное")
+    urgent = message.send(dba, ["lead"], "упал сервер", topic_id=other)
+    assert message.wait_ready(lead) == {other: 1}  # и не глушит новую почту
+    assert message.inbox(lead).id == urgent
+    views = {v.id: v for v in message.history_views(topic_id=topic)}
+    assert views[answer].waiting == frozenset()  # в мониторе ответа на ответ не ждём
+
+
+def test_an_answer_to_a_colleague_of_my_role_is_delivered_once_too(db) -> None:
+    """Спросившая сессия ушла: ответ берёт другая сессия роли и тоже не держит его."""
+    lead, dba = _session("lead"), _session("dba")
+    topic = message.open_topic(lead, "t")
+    question = message.send(lead, ["dba"], "вопрос", topic_id=topic)
+    message.inbox(dba)
+    registry.unregister_session(lead)
+    answer = message.send(dba, ["lead"], "ответ", reply_to=question)
+    successor = _session("lead")
+    assert message.inbox(successor).id == answer and message.inbox(successor) is None
