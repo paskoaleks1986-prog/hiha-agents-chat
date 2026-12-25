@@ -22,13 +22,21 @@ TOPICS_SHOWN = 5
 
 
 def waiting_topics(context: dict) -> list[dict]:
-    """Темы с невзятыми письмами, которые эта сессия может взять.
+    """Темы с невзятыми письмами, которые эта сессия может взять: [{id, waiting}].
 
     Контекст общий на роль. Если у роли несколько сессий, тему с занятым местом ведёт одна из
-    них, и хук не знает, эта ли: такие темы пропускаем, о них сообщит канал.
+    них, и хук не знает, эта ли: такие темы пропускаем, о них сообщит канал. Письма «к сведению»
+    мест не занимают и считаются всегда, в том числе из закрытых тем.
     """
     several = context["online_sessions"] > 1
-    return [t for t in context["topics"] if t["waiting"] and not (several and t["seat_taken"])]
+    counts = {
+        t["id"]: t["waiting"]
+        for t in context["topics"]
+        if t["waiting"] and not (several and t["seat_taken"])
+    }
+    for item in context.get("fyi", []):
+        counts[item["topic_id"]] = counts.get(item["topic_id"], 0) + item["count"]
+    return [{"id": topic, "waiting": count} for topic, count in counts.items()]
 
 
 def reason(topics: list[dict]) -> str:

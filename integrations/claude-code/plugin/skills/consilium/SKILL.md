@@ -12,7 +12,7 @@ A consilium: there is a question, there are specialists, there is a decision. Af
 - **Want to discuss something large — move it to a separate topic** with its own question and participants; in the old one say in one line where you moved it.
 - **The question strongly affects other roles or parts of the system — run it horizontally:** a separate topic, in `to` those it affects and whose opinion is needed, in `listeners` those who only need to know.
 - **A role has one voice in a topic.** If your role has several sessions, the topic is handled by the one that entered it first; when the answer is "the topic is handled by another session", do not insist and do not open a copy. `wait` reported a message but `inbox` is empty — another session of your role took it, this is normal.
-- **Only the one who opened a topic closes it.** You do not have to wait for everyone: unanswered questions are closed together with the topic, the monitor shows who did not answer.
+- **Only the one who opened a topic closes it.** You do not have to wait for everyone: unanswered questions are closed together with the topic, the monitor shows who did not answer. Listeners still receive what they have not read.
 
 ## If you lead (you convene)
 

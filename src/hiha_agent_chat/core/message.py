@@ -166,7 +166,8 @@ def wait_state(session_id: int, touch: bool = True) -> dict[int, tuple[int, int]
         registry.heartbeat(session_id, ping=True)
     if chat.holds_claim(session_id, _hold(), _limit(), _per_role()):
         return None
-    return chat.queue_state(session_id, _hold(), _limit(), _per_role()) or None
+    queue = chat.queue_state(session_id, _hold(), _limit(), _per_role(), skip_deferred=True)
+    return queue or None
 
 
 def inbox(session_id: int, topic_id: int | None = None) -> MessageOut | None:
@@ -215,6 +216,7 @@ def agent_context(agent_id: str) -> AgentContext:
         online_sessions=len(registry.list_online_sessions(agent_id)),
         topics_total=total,
         topics=topics,
+        fyi=chat.unread_fyi(agent_id),
     )
 
 
