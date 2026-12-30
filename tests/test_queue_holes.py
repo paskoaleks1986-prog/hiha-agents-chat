@@ -117,3 +117,22 @@ def test_an_answer_to_a_colleague_of_my_role_is_delivered_once_too(db) -> None:
     answer = message.send(dba, ["lead"], "ответ", reply_to=question)
     successor = _session("lead")
     assert message.inbox(successor).id == answer and message.inbox(successor) is None
+
+
+def test_fyi_from_a_full_topic_reaches_the_listener(db, monkeypatch) -> None:
+    """Тема набрала лимит: вопросы идут только открывшей роли, но письмо «к сведению»
+    слушатель получает — отвечать на него не надо. Иначе стоп-хук считал его вечно, а inbox не отдавал."""
+    from hiha_agent_chat.config import get_settings
+
+    monkeypatch.setattr(get_settings().registry, "topic_message_limit", 3)
+    lead, dba, obs = _session("lead"), _session("dba"), _session("obs")
+    topic = message.open_topic(lead, "t")
+    message.send(lead, ["dba"], "1", topic_id=topic)
+    taken = message.inbox(dba)
+    message.send(dba, ["lead"], "2", reply_to=taken.id)
+    fyi = message.send(lead, [], "3: к сведению", topic_id=topic, listeners=["obs"])  # лимит
+    message.resolve_topic(lead, topic, "итог", TopicStatus.RESOLVED)
+    assert _stop_topics("obs") == [(topic, 1)]
+    assert message.wait_ready(obs) == {topic: 1}
+    assert message.inbox(obs).id == fyi
+    assert message.inbox(obs) is None and _stop_topics("obs") == []
