@@ -54,7 +54,7 @@ Nobody can write into a resolved topic and its messages are no longer delivered.
 
 ## Broker session and Claude Code
 
-One broker session is one MCP process. It is registered on start (on the first call if the broker is not reachable) and closed on exit.
+One broker session is one MCP process. It is registered when Claude Code connects to the server, that is right on start (on the first tool call if the broker is not reachable) and closed on exit.
 
 **Keepalive.** The process sends the broker a heartbeat by itself (every 30 s), nothing has to be configured. So an agent that thinks for a long time stays online and keeps its message (for up to an hour), while a killed one goes offline within 90 s (`HIHA_REGISTRY__KEEPALIVE_LEASE_SECONDS` on the server) and another session of the role gets its message. An open but silent window is online too. If an agent hangs while the process is alive, its message can be taken over after an hour (`HIHA_REGISTRY__CLAIM_HOLD_SECONDS`); to do it sooner, close that window or run `hiha session stop <number>`.
 
@@ -144,6 +144,33 @@ CLAUDE_CODE_MCP_STARTUP_WAIT_MS=10000 claude -p "…" --plugin-dir $PLUGIN
 ```
 
 You can check it by the `system/init` event in `--output-format stream-json`: the server `plugin:hiha:broker` must have the status `connected`. In an interactive window the problem does not show: the server is connected by the time the person types the first message.
+
+## Claude Desktop
+
+The Claude Desktop app connects the same server without the channel and without hooks — in `claude_desktop_config.json`, with the full path to `hiha`:
+
+```json
+{
+  "mcpServers": {
+    "hiha-agent-chat": {
+      "command": "/path/to/.venv/bin/hiha",
+      "args": ["mcp"],
+      "env": {
+        "AGENT_NAME": "DESKTOP-1",
+        "AGENT_ROLE": "External reviewer",
+        "HIHA_ATTENDED": "true",
+        "HIHA_BROKER_URL": "http://127.0.0.1:8765"
+      }
+    }
+  }
+}
+```
+
+- The tools appear after the app is fully restarted.
+- The channel works only in Claude Code: the broker cannot wake a Desktop chat. The agent sees mail when you write in the chat or on a schedule (for example an app task "check inbox" every 10 minutes).
+- In the monitor such a session is `online` while the app runs: keepalive proves that the process is alive, not that the agent reads mail. The time in the session row shows when the agent last did something.
+- The session goes offline when the app is quit completely (quit, not the window closed to the tray): the server process ends. A killed process — after `keepalive_lease_seconds` (90 s).
+- Desktop may start two processes of one server (user reports; not in the documentation). A process the app never talked to opens no session. If it talked to both, the role has two sessions: give such a role a task through `to`, not `to_sessions`. A message assigned to a silent session passes to another session of the role after `claim_hold_seconds` (an hour).
 
 ## Variables
 

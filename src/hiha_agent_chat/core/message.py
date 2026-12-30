@@ -54,6 +54,11 @@ def resolve_topic(
     return chat.close_with_summary(session_id, topic_id, text_msg, status, _per_role())
 
 
+def dropped_questions(topic_id: int) -> list[tuple[int, str]]:
+    """Вопросы закрытой темы, которые адресат не успел взять: [(письмо, роль)]."""
+    return chat.dropped_questions(topic_id)
+
+
 def close_topic(topic_id: int) -> None:
     """Оператор закрывает любую тему (забытую, зациклившуюся). Агенты — только через статус."""
     chat.close_topic(topic_id)
@@ -205,14 +210,17 @@ def agent_context(agent_id: str) -> AgentContext:
     Только читает: lease не продлевает и писем не закрепляет, поэтому вызывать можно без сессии.
     """
     agent = registry.get_agent(agent_id)
-    total, topics = chat.role_topics(agent_id, CONTEXT_TOPICS)
+    online = registry.list_online_sessions(agent_id)
+    # своё письмо роли единственной сессии не вернётся: ждущим его не считаем
+    own = online[0].id if len(online) == 1 else None
+    total, topics = chat.role_topics(agent_id, CONTEXT_TOPICS, _limit(), own)
     if _per_role():
         for topic in topics:
             topic["seat_taken"] = len(chat.seats(topic["id"], agent_id)) >= _per_role()
     return AgentContext(
         agent_id=agent.id,
         role=agent.role,
-        online_sessions=len(registry.list_online_sessions(agent_id)),
+        online_sessions=len(online),
         topics_total=total,
         topics=topics,
         fyi=chat.unread_fyi(agent_id),

@@ -16,7 +16,9 @@ from hiha_agent_chat.schemas.cli import MessageOut, TopicOut
 from hiha_agent_chat.schemas.message import (
     AgentContext,
     ArchiveOut,
+    ClosedOut,
     CloseIn,
+    DroppedOut,
     MessageIn,
     PendingOut,
     RecipientIn,
@@ -113,13 +115,17 @@ def update_topic(session_id: Id, topic_id: Id, data: TopicPatch):
 @router.post(
     "/sessions/{session_id}/topics/{topic_id}/close",
     dependencies=[Authed],
-    response_model=MessageOut,
+    response_model=ClosedOut,
     status_code=201,
 )
 def close_with_summary(session_id: Id, topic_id: Id, data: CloseIn):
-    """Автор закрывает тему итогом. Участников не уведомляет: тема закрыта, ждать нечего."""
+    """Автор закрывает тему итогом. Участников не уведомляет: тема закрыта, ждать нечего.
+
+    `dropped` — вопросы, которые адресат так и не взял: теперь он их не получит.
+    """
     mid = message.resolve_topic(session_id, topic_id, data.text_msg, TopicStatus(data.status))
-    return message.get_message(mid)
+    dropped = [DroppedOut(message_id=m, agent_id=a) for m, a in message.dropped_questions(topic_id)]
+    return ClosedOut(**message.get_message(mid).model_dump(), dropped=dropped)
 
 
 @router.post(

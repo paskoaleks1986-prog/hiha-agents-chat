@@ -101,6 +101,8 @@ def dispatch(args) -> bool:
             elif args.topic_command == "resolve":
                 mid = message.resolve_topic(args.session_id, args.topic_id, args.summary)
                 print(f"Topic #{args.topic_id} resolved, summary is message #{mid}")
+                for message_id, role in message.dropped_questions(args.topic_id):
+                    print(f"Warning: message #{message_id} to {role} was never read and is dropped")
             elif args.topic_command == "priority":
                 message.set_topic_priority(
                     args.session_id, args.topic_id, TopicPriority(args.priority)

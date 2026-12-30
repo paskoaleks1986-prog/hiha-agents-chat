@@ -67,7 +67,8 @@ def test_session_lives_exactly_as_long_as_the_process(broker, tmp_path, mode, st
         text=True,
     )
     try:
-        assert len(_until(online)) == 1  # зарегистрирован при старте, без вызова инструментов
+        time.sleep(1.5)
+        assert online() == []  # клиент ещё не обращался: процесс без клиента сессию не заводит
 
         def rpc(message: dict) -> None:
             proc.stdin.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
@@ -77,6 +78,7 @@ def test_session_lives_exactly_as_long_as_the_process(broker, tmp_path, mode, st
         init["clientInfo"] = {"name": "test", "version": "1"}
         rpc({"id": 1, "method": "initialize", "params": init})
         assert "result" in json.loads(proc.stdout.readline())
+        assert len(_until(online)) == 1  # зарегистрирован по initialize, без вызова инструментов
         rpc({"method": "notifications/initialized"})
         rpc({"id": 2, "method": "tools/list"})  # после этого канал начинает long-poll
         assert "result" in json.loads(proc.stdout.readline())
@@ -168,14 +170,18 @@ def channel_agent(broker, tmp_path):
         response.raise_for_status()
         return response.json()
 
+    def dev_online() -> list:
+        params = {"online": True, "agent_id": "dev"}
+        return client.get("/api/v1/sessions", params=params).json()
+
     try:
-        _until(lambda: client.get("/api/v1/sessions", params={"online": True}).json())
         post("/agents", id="chair", role="chair")
         chair = post("/sessions", agent_id="chair")
         base, token = f"/sessions/{chair['id']}", chair["token"]
         topic = post(f"{base}/topics", token, title="t")["id"]
 
         def send(text: str) -> int:
+            _until(dev_online)  # сессия dev заводится по initialize, в фоне
             return post(f"{base}/messages", token, to=["dev"], text_msg=text, topic_id=topic)["id"]
 
         yield agent, send

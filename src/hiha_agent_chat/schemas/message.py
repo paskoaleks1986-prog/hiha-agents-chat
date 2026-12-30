@@ -72,6 +72,19 @@ class SentOut(MessageOut):
     duplicate: bool = False  # повтор запроса: письмо уже было, копия не создана
 
 
+class DroppedOut(BaseModel):
+    """Вопрос, который закрытие темы сняло до того, как адресат его взял."""
+
+    message_id: int
+    agent_id: str
+
+
+class ClosedOut(MessageOut):
+    """Письмо-итог и то, что закрытие сняло непрочитанным: автор решает, повторять ли."""
+
+    dropped: list[DroppedOut] = []
+
+
 class RecipientIn(BaseModel):
     agent_id: str = Field(min_length=1, max_length=64)
     listener: bool = False

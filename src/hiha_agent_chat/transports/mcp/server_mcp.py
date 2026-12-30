@@ -8,6 +8,7 @@ import atexit
 import os
 import signal
 import sys
+import threading
 import time
 import traceback
 
@@ -34,6 +35,9 @@ def instructions(name: str | None, role: str | None) -> str:
         "close_topic(topic_id, summary). The summary is not sent to anyone; a closed topic drops "
         "the questions that waited in it and is not returned to. "
         "Read a message marked 'you are a listener' and do not answer it. "
+        "`to` always asks for an answer. A report that needs none (done, merged, for your "
+        "information) goes to listeners; if it ends your topic, close the topic right after. "
+        "One topic is one question: do not keep a topic as a feed, it stops at the message limit. "
         "Usually one session of your role works in a topic: if the broker says another session "
         "handles the topic, do not insist and do not open a copy of the topic. "
         "Wait for messages with the wait tool. A channel event means that mail has arrived. "
@@ -128,9 +132,7 @@ def pending() -> str:
     titles = _titles()
     rows = _call("pending")
     return (
-        "\n".join(
-            f"{one_line(str(titles.get(r['topic_id'], r['topic_id'])))}: {r['count']}" for r in rows
-        )
+        "\n".join(f"{_topic_ref(r['topic_id'], titles)}: {r['count']}" for r in rows)
         or "Nothing is waiting"
     )
 
@@ -244,7 +246,15 @@ def close_topic(topic_id: int, summary: str) -> str:
     in the topic are dropped; listeners still receive what they have not read. First record the result where it belongs (docs, a task), then close.
     """
     sent = _call("close_topic", topic_id, summary)
-    return f"Topic #{topic_id} resolved, the summary is message #{sent['id']}"
+    lines = [f"Topic #{topic_id} resolved, the summary is message #{sent['id']}"]
+    dropped = sent.get("dropped") or []
+    if dropped:
+        unread = ", ".join(f"#{d['message_id']} to {one_line(d['agent_id'])}" for d in dropped)
+        lines.append(
+            f"Warning: never read and now dropped: message {unread}. "
+            "If it still matters, send it again in a new topic"
+        )
+    return "\n".join(lines)
 
 
 @mcp.tool()
@@ -350,8 +360,28 @@ def _terminate(signum, frame) -> None:
     os._exit(0)
 
 
+_met = False  # клиент уже обращался к процессу
+
+
+async def meet_client(ctx, call_next):
+    """Сессию брокера заводим, когда клиент заговорил с процессом (первым приходит initialize).
+
+    Claude Desktop может запустить второй процесс того же сервера и ни разу к нему не
+    обратиться: зарегистрированный при старте, он подтверждал бы свою жизнь и висел online,
+    пока открыто приложение. Регистрация идёт в потоке и ответ клиенту не задерживает.
+    """
+    global _met
+    if not _met:
+        _met = True
+        threading.Thread(target=_broker().start, daemon=True).start()
+    return await call_next(ctx)
+
+
+mcp.middleware.append(meet_client)
+
+
 def startup() -> None:
-    """Общий старт обоих режимов: проверка AGENT_NAME, обработчик сигнала, регистрация."""
+    """Общий старт обоих режимов: проверка AGENT_NAME, обработчик сигнала. Сессия — meet_client."""
     if not os.environ.get("AGENT_NAME"):
         sys.exit("hiha-agent-chat: AGENT_NAME is not set")
     try:
@@ -359,7 +389,7 @@ def startup() -> None:
     except ToolError as exc:
         sys.exit(f"hiha-agent-chat: {exc}")
     signal.signal(signal.SIGTERM, _terminate)
-    _broker().start()
+    _broker()
 
 
 def run() -> None:

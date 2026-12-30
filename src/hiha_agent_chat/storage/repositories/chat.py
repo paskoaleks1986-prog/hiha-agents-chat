@@ -141,6 +141,28 @@ def close_with_summary(
         return msg.id
 
 
+def dropped_questions(topic_id: int) -> list[tuple[int, str]]:
+    """Вопросы завершённой темы, которые адресат так и не взял: [(письмо, роль)]. Только читает.
+
+    Закрытие их снимает, и адресат о них не узнает. Взятое, но неотвеченное сюда не входит:
+    его прочли. У активной темы список пуст.
+    """
+    q = (
+        select(Recipient.message_id, Recipient.agent_id)
+        .join(Message, Message.id == Recipient.message_id)
+        .join(Topic, Topic.id == Message.topic_id)
+        .where(
+            Message.topic_id == topic_id,
+            Topic.status.in_(TOPIC_FINAL_STATUSES),
+            Recipient.need_answer,
+            Recipient.read_at.is_(None),
+        )
+        .order_by(Recipient.message_id, Recipient.agent_id)
+    )
+    with SyncSessionFactory() as db:
+        return [(mid, role) for mid, role in db.execute(q)]
+
+
 def set_priority(topic_id: int, priority: TopicPriority, by: str) -> None:
     try:
         priority = TopicPriority(priority)
@@ -504,22 +526,34 @@ def _waiting(
 
     - своё: Recipient.session_id == me и срок удержания `hold` ещё не вышел;
     - свободное: session_id пуст;
-    - брошенное: письмо ДРУГОЙ сессии, которая закрыта, у которой истёк lease или которая держит
-      письмо дольше `hold`. Своё просроченное письмо сессии не возвращается ни как своё, ни как
-      брошенное: иначе она и перехватившая его сессия считали бы письмо своим одновременно.
-    Тема, набравшая `limit` писем (0 — без лимита), раздаётся только открывшей её роли: ей
+    - брошенное: письмо ДРУГОЙ сессии, которая закрыта, у которой истёк lease, которая держит
+      письмо дольше `hold` или за `hold` так и не взяла назначенное ей (процесс жив и подтверждает
+      это, а агент в нём не работает). Своё просроченное письмо сессии не возвращается ни как
+      своё, ни как брошенное: иначе она и перехватившая его сессия считали бы письмо своим
+      одновременно.
+    И во всех случаях письмо ещё не отвечено (см. _answered).
+    Тема, набравшая `limit` писем (0 — без лимита), раздаёт вопросы только открывшей её роли: ей
     подводить итог, и пришедшие ответы она должна увидеть. Остальные писать уже не могут, поэтому
-    цикл обрывается и никто не остаётся с письмом, на которое нельзя ответить.
-    и во всех случаях письмо ещё не отвечено (см. _answered).
-    Тема должна быть активной; письма слушателям доходят и из закрытой. `taken` — темы, где места роли заняты (см. _taken): их письма мне не
-    идут, кроме слушательских и тех, что держатель не обработал за `hold`.
+    цикл обрывается и никто не остаётся с письмом, на которое нельзя ответить. Письма слушателям
+    ответа не требуют и доходят и из полной темы.
+    Тема должна быть активной; письма слушателям доходят и из закрытой. `taken` — темы, где места
+    роли заняты (см. _taken): их письма мне не идут, кроме слушательских и тех, что за `hold`
+    никто не взял или держатель не обработал.
     """
     owner = aliased(AgentSession)
     # без IS NOT NULL сравнение с NULL дало бы NULL, и ~held_too_long отбросил бы письмо
     held_too_long = and_(Recipient.read_at.is_not(None), Recipient.read_at <= now - hold)
+    # письмо ждёт дольше hold, и его никто не взял: назначенная сессия или сессия, ведущая тему,
+    # может быть живым процессом без агента, и её heartbeat держал бы письмо вечно
+    never_taken = and_(Recipient.read_at.is_(None), Message.created_at <= now - hold)
     abandoned = and_(
         Recipient.session_id != me,
-        or_(owner.ended_at.is_not(None), owner.lease_expires_at <= now, held_too_long),
+        or_(
+            owner.ended_at.is_not(None),
+            owner.lease_expires_at <= now,
+            held_too_long,
+            never_taken,
+        ),
     )
     query = (
         select(Recipient, Message)
@@ -556,6 +590,7 @@ def _waiting(
                 Message.topic_id.not_in(taken),
                 ~Recipient.need_answer,
                 and_(Recipient.session_id != me, held_too_long),
+                never_taken,
             )
         )
     if limit:
@@ -563,7 +598,7 @@ def _waiting(
         # «есть ли в теме письмо номер limit» стоит O(limit); count(*) пересчитывал бы всю тему
         # для каждого письма
         last = select(other.id).where(other.topic_id == Message.topic_id).offset(limit - 1).limit(1)
-        query = query.where(or_(Topic.opened_by == role, ~last.exists()))
+        query = query.where(or_(Topic.opened_by == role, ~Recipient.need_answer, ~last.exists()))
     return query
 
 
@@ -734,11 +769,17 @@ def unread_fyi(role: str) -> list[dict]:
         return [{"topic_id": t, "count": n} for t, n in db.execute(q)]
 
 
-def role_topics(role: str, limit: int) -> tuple[int, list[dict]]:
+def role_topics(
+    role: str, limit: int, message_limit: int = 0, own_session: int | None = None
+) -> tuple[int, list[dict]]:
     """Активные темы роли: (сколько всего, первые `limit`). Только читает.
 
     Тема относится к роли, если роль её открыла, писала в неё или была получателем (слушателем
     тоже). Сначала super, затем по свежести последнего письма.
+
+    `waiting` считает только то, что `inbox` действительно отдаст: тема, набравшая
+    `message_limit` писем, вопросы раздаёт лишь открывшей роли, а своё письмо роли не
+    возвращается написавшей его сессии (`own_session` — единственная живая сессия роли).
     """
     wrote = select(Message.id).where(Message.topic_id == Topic.id, Message.sender_id == role)
     got = (
@@ -784,10 +825,16 @@ def role_topics(role: str, limit: int) -> tuple[int, list[dict]]:
                     Recipient.agent_id == role,
                     Recipient.need_answer,
                     Recipient.read_at.is_(None),
+                    Message.sender_session_id != (own_session or 0),
                 )
                 .group_by(Message.topic_id)
             ).all()
         )
+
+        def deliverable(topic: Topic) -> int:
+            full = message_limit and counts.get(topic.id, 0) >= message_limit
+            return 0 if full and topic.opened_by != role else waiting.get(topic.id, 0)
+
         return total, [
             dict(
                 id=t.id,
@@ -799,7 +846,7 @@ def role_topics(role: str, limit: int) -> tuple[int, list[dict]]:
                 last_message_id=last_id,
                 last_message_at=lasts[last_id].created_at if last_id else None,
                 last_sender_id=lasts[last_id].sender_id if last_id else None,
-                waiting=waiting.get(t.id, 0),
+                waiting=deliverable(t),
             )
             for t, last_id in rows
         ]

@@ -167,6 +167,7 @@ Environment variables and `.env` from the current folder (the template is `.env.
 
 - **Local tool.** The server listens on `127.0.0.1`. Session actions in the API need a token (`Authorization: Bearer`, issued when the session is registered); reading is open. Do not expose the port to a network.
 - **Delivery is best effort.** A message stays in the queue until it is taken, but nothing forces an agent to take or answer it.
+- **Order in the topics is the team's job, not the broker's.** The broker delivers messages and keeps the queue rules; it does not decide when a topic is finished, does not close topics that nobody needs and does not remind anyone to close them. When to close, how to send a report that needs no answer, one question per topic — settle this in your agents' own protocol, or let an orchestrator or the operator tidy up (`close_topic`, `hiha db topic close`, the button in the monitor).
 - **The channel is a Claude Code research preview** and works only in an interactive window. See the [plugin guide](integrations/claude-code/README.md#how-mail-arrives).
 - **Tested with** Claude Code 2.1.358 on Linux.
 

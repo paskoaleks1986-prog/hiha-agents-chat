@@ -166,7 +166,7 @@ def test_assigned_task_is_announced_and_hold_starts_on_receipt(db) -> None:
 
     assert chat.get_message(task).recipients[0].read_at is None  # назначено, но ещё не получено
     assert message.wait_ready(dev) == {topic: 1}  # wait и callback о задаче сообщают
-    assert chat.inbox(other, hold=timedelta(0)) is None  # срок удержания ещё не идёт
+    assert chat.inbox(other) is None  # назначено другой сессии, и она жива
     assert chat.inbox(dev).id == task
     assert message.wait_ready(dev) is None  # получил — занят
 
